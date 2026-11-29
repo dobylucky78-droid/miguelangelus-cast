@@ -349,6 +349,24 @@ namespace MiguelAngelusCast.Motor
             var d = await Chamar(HttpMethod.Get, "liveStreams?part=status&id=" + id);
             return (string)d?["items"]?[0]?["status"]?["streamStatus"] ?? "";
         }
+        // (0.1.23) saúde da chave do Cast, como o YouTube Studio mostra: estado (good/ok/bad/noData) e, quando o YouTube
+        // reclama da taxa, quantos kbps ele está RECEBENDO ("A taxa de bits da transmissão atual (2655.70 Kbps)…").
+        // Custa 1 unidade da cota.
+        public static async Task<(string estado, double recebido, string aviso)> Saude()
+        {
+            var id = await IdChaveCast(); if (id == null) return ("", 0, null);
+            var d = await Chamar(HttpMethod.Get, "liveStreams?part=status&id=" + id);
+            var h = d?["items"]?[0]?["status"]?["healthStatus"];
+            string estado = (string)h?["status"] ?? "", aviso = null; double recebido = 0;
+            foreach (var q in h?["configurationIssues"]?.AsArray() ?? new JsonArray())
+            {
+                var desc = (string)q?["description"] ?? (string)q?["reason"] ?? "";
+                aviso ??= desc;
+                var m = System.Text.RegularExpressions.Regex.Match(desc, @"\(([0-9]+(?:[.,][0-9]+)?)\s*Kbps\)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (m.Success && double.TryParse(m.Groups[1].Value.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var k)) { recebido = k; aviso = desc; }
+            }
+            return (estado, recebido, aviso);
+        }
         static Task Transicao(string id, string alvo) =>
             Chamar(HttpMethod.Post, $"liveBroadcasts/transition?broadcastStatus={alvo}&id={Uri.EscapeDataString(id)}&part=status");
         static async Task<bool> Esperar(Func<Task<bool>> ok, int segundos, Func<bool> parar = null)

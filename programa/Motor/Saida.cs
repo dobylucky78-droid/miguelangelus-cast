@@ -40,6 +40,7 @@ namespace MiguelAngelusCast.Motor
         //   Programa | "horario" no horário da celebração, GravarAntesMin minutos antes. null = arquivo antigo (vem do GravarComLive)
         public string GravarAuto { get; set; }
         public int GravarAntesMin { get; set; } = 5;
+        public bool QualidadeAuto { get; set; } = true;   // (0.1.23) baixa a taxa sozinho se o YouTube/computador não derem conta
         public List<DestinoCfg> Destinos { get; set; } = new List<DestinoCfg>();
     }
 
@@ -254,7 +255,8 @@ namespace MiguelAngelusCast.Motor
             escritor = new Thread(Escrever) { IsBackground = true, Name = "cod escrita", Priority = ThreadPriority.AboveNormal }; escritor.Start();
             escritorAudio = new Thread(EscreverAudio) { IsBackground = true, Name = "cod audio", Priority = ThreadPriority.AboveNormal }; escritorAudio.Start();
             leitor = new Thread(Distribuir) { IsBackground = true, Name = "cod leitura" }; leitor.Start();
-            erros = new Thread(() => LerErros(cod.StandardError)) { IsBackground = true, Name = "cod erros" }; erros.Start();
+            var codAgora = cod; VelocidadeCod = 1;
+            erros = new Thread(() => LerErros(codAgora.StandardError)) { IsBackground = true, Name = "cod erros" }; erros.Start();
             // se o codificador não aguenta nem abrir, avisa agora (e não finge que está gravando)
             if (cod.WaitForExit(700))
             {
@@ -288,15 +290,73 @@ namespace MiguelAngelusCast.Motor
                 if (Testar(c)) { Cfg.CodificadorDetectado = c; Salvar(); Registro.Info("codificador escolhido: " + c); return c; }
             return null;
         }
+        // (0.1.23) por que um codificador não funcionou (ex.: NVIDIA com driver antigo para este FFmpeg) — vai para o registro e para o Ajustes
+        public static readonly ConcurrentDictionary<string, string> MotivoFalha = new ConcurrentDictionary<string, string>();
         public static bool Testar(string c)
         {
             try
             {
                 using var p = Process.Start(new ProcessStartInfo(Ffmpeg, $"-hide_banner -loglevel error -f lavfi -i color=size=640x360:rate=30 -t 0.5 {ArgsVideo(c, 1000)} -f null -") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true });
-                p.StandardError.ReadToEnd();
-                return p.WaitForExit(8000) && p.ExitCode == 0;
+                var err = p.StandardError.ReadToEnd();
+                bool ok = p.WaitForExit(8000) && p.ExitCode == 0;
+                if (ok) MotivoFalha.TryRemove(c, out _);
+                else
+                {
+                    var linha = err.Split('\n').Select(l => Regex.Replace(l, @"^\[[^\]]*\]\s*", "").Trim()).FirstOrDefault(l => l.Length > 0) ?? "não abriu";
+                    var motivo = linha.Contains("nvcuda") || linha.Contains("No NVENC capable") || linha.Contains("No capable devices") ? "não há placa NVIDIA neste computador"
+                               : linha.Contains("API version") || linha.Contains("Driver does not support") ? "o driver da NVIDIA está velho para este FFmpeg — atualize o driver (o OBS usa o dele e funciona)"
+                               : linha;
+                    if (!MotivoFalha.TryGetValue(c, out var antes) || antes != motivo) Registro.Info($"codificador {c} não funcionou: {linha}");
+                    MotivoFalha[c] = motivo;
+                }
+                return ok;
             }
             catch { return false; }
+        }
+
+        // ---------- (0.1.23) qualidade automática ----------
+        // Missa de 29/11/2026: 1080p a 6000 kbps no OpenH264 (processador) e o YouTube recebendo só 2655 kbps → som esticado,
+        // grave e "fritando". Com 2500 kbps ficou limpo. A troca reinicia o codificador e reconecta os destinos (~3 s sem
+        // sinal: a live continua; a gravação segue num arquivo novo).
+        public static readonly int[] Degraus = { 8000, 6000, 4500, 3500, 2500, 1800 };
+        public double VelocidadeCod { get; private set; } = 1;      // "speed=" do FFmpeg (1 = tempo real)
+        int geracao;                                                 // muda a cada (re)início do codificador
+        public string TrocarKbps(int kbps, string motivo)
+        {
+            lock (trava)
+            {
+                kbps = Math.Clamp(kbps, 1000, 12000);
+                if (kbps == Cfg.Kbps && codRodando) return null;
+                Cfg.Kbps = kbps; Salvar();
+                if (!codRodando) return null;
+                Registro.Info($"qualidade: {kbps} kbps ({motivo}) — reiniciando o codificador");
+                codRodando = false; Interlocked.Increment(ref geracao);
+                var velho = cod; var canoVelho = canoAudio;
+                try { velho.StandardInput.Close(); } catch { }
+                try { canoVelho?.Dispose(); } catch { }
+                Task.Run(() => { try { if (!velho.WaitForExit(3000)) velho.Kill(); } catch { } });
+                var erro = GarantirCodificador();
+                // cada destino: o velho fecha direito (o arquivo termina inteiro) e um novo abre com o fluxo novo
+                foreach (var kv in rets.ToList())
+                {
+                    string novos = kv.Value.Args;
+                    if (kv.Key == "gravacao")
+                    {
+                        arquivoGravacao = Path.Combine(Cfg.PastaGravacao, "Cast " + DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss") + ".mp4");
+                        novos = "-c copy -bsf:a aac_adtstoasc -f mp4 -movflags +frag_keyframe+empty_moov+default_base_moof \"" + arquivoGravacao + "\"";
+                    }
+                    else if (kv.Key == "parte" && arquivoParte != null)
+                    {
+                        arquivoParte = Path.Combine(Path.GetDirectoryName(arquivoParte), Path.GetFileNameWithoutExtension(arquivoParte) + " (continuação).mp4");
+                        novos = "-c copy -bsf:a aac_adtstoasc -f mp4 -movflags +frag_keyframe+empty_moov+default_base_moof \"" + arquivoParte + "\"";
+                    }
+                    kv.Value.Parar();
+                    var r = new Retransmissor(this, kv.Key, kv.Value.Nome, novos, kv.Value.Rede); rets[kv.Key] = r; r.Iniciar();
+                    Registro.Info($"destino {kv.Value.Nome}: recomeçando com o codificador novo");
+                }
+                Mudou?.Invoke();
+                return erro;
+            }
         }
 
         void PararCodificadorSeOcioso()
@@ -320,16 +380,16 @@ namespace MiguelAngelusCast.Motor
         // entrega ao FFmpeg no ritmo exato (repete o último quadro se a mesa atrasar: o tempo do vídeo não escorrega)
         void Escrever()
         {
-            var rel = relogioCod; double intervalo = 1000.0 / Qps; long n = 0;
+            var rel = relogioCod; double intervalo = 1000.0 / Qps; long n = 0; int g = geracao;
             var saida = cod.StandardInput.BaseStream; var buf = new byte[yuvPronto.Length];
-            while (codRodando)
+            while (codRodando && g == geracao)
             {
                 double alvo = n * intervalo, agora = rel.Elapsed.TotalMilliseconds;
                 if (agora < alvo) { Thread.Sleep(Math.Max(0, (int)(alvo - agora) - 1)); continue; }
                 if (agora - alvo > intervalo * 4) { long pular = (long)((agora - alvo) / intervalo) - 1; n += pular; Interlocked.Add(ref audioPular, pular * Som.Taxa / Qps); if (agora > 3000) QuadrosPerdidos += pular; }   // nos 3 s iniciais o codificador ainda está abrindo
                 if (temQuadro) lock (trava) Buffer.BlockCopy(yuvPronto, 0, buf, 0, buf.Length);
                 try { saida.Write(buf, 0, buf.Length); QuadrosEnviados++; }
-                catch (Exception e) { if (codRodando) { ErroCod = "o codificador parou"; Registro.Erro("escrever no codificador", e); } break; }
+                catch (Exception e) { if (codRodando && g == geracao) { ErroCod = "o codificador parou"; Registro.Erro("escrever no codificador", e); } break; }
                 n++;
             }
         }
@@ -341,20 +401,21 @@ namespace MiguelAngelusCast.Motor
         {
             const int bloco = Som.Taxa / 100;
             var amostras = new float[bloco * 2]; var bytes = new byte[bloco * 8];
-            try { if (!canoAudio.WaitForConnectionAsync().Wait(15000)) { Registro.Info("o codificador não abriu o áudio"); return; } }
-            catch (Exception e) { if (codRodando) Registro.Erro("cano de áudio", e); return; }
+            var cano = canoAudio; var rel = relogioCod; int g = geracao;
+            try { if (!cano.WaitForConnectionAsync().Wait(15000)) { Registro.Info("o codificador não abriu o áudio"); return; } }
+            catch (Exception e) { if (codRodando && g == geracao) Registro.Erro("cano de áudio", e); return; }
             Som?.Esvaziar();
             long n = 0;
-            while (codRodando)
+            while (codRodando && g == geracao)
             {
                 long pular = Interlocked.Exchange(ref audioPular, 0);
                 if (pular > 0) n += pular / bloco;
-                double alvo = n * 10.0, agora = relogioCod.Elapsed.TotalMilliseconds;
+                double alvo = n * 10.0, agora = rel.Elapsed.TotalMilliseconds;
                 if (agora < alvo) { Thread.Sleep(Math.Max(1, (int)(alvo - agora))); continue; }
                 if (Som != null) Som.Ler(amostras, bloco); else Array.Clear(amostras, 0, amostras.Length);
                 Buffer.BlockCopy(amostras, 0, bytes, 0, bytes.Length);
-                try { canoAudio.Write(bytes, 0, bytes.Length); }
-                catch (Exception e) { if (codRodando) Registro.Erro("escrever áudio", e); break; }
+                try { cano.Write(bytes, 0, bytes.Length); }
+                catch (Exception e) { if (codRodando && g == geracao) Registro.Erro("escrever áudio", e); break; }
                 n++;
             }
         }
@@ -362,23 +423,33 @@ namespace MiguelAngelusCast.Motor
         // lê o MPEG-TS do codificador e entrega a cada retransmissor
         void Distribuir()
         {
-            var ent = cod.StandardOutput.BaseStream; var buf = new byte[188 * 350];
+            var ent = cod.StandardOutput.BaseStream; var buf = new byte[188 * 350]; int g = geracao;
             while (true)
             {
                 int n;
                 try { n = ent.Read(buf, 0, buf.Length); } catch { break; }
                 if (n <= 0) break;
-                Retransmissor[] lista; lock (trava) lista = rets.Values.ToArray();
+                Retransmissor[] lista; lock (trava) { if (g != geracao) break; lista = rets.Values.ToArray(); }   // (0.1.23) sobra do codificador velho não vai para os destinos novos
                 foreach (var r in lista) r.Enviar(buf, n);
             }
-            if (codRodando) { ErroCod = "o codificador fechou sozinho"; Registro.Info("codificador fechou sozinho"); Mudou?.Invoke(); }
+            if (codRodando && g == geracao) { ErroCod = "o codificador fechou sozinho"; Registro.Info("codificador fechou sozinho"); Mudou?.Invoke(); }
         }
 
         void LerErros(StreamReader r)
         {
             string linha;
+            int g = geracao;
             while ((linha = r.ReadLine()) != null)
-                if (!linha.StartsWith("frame=") && linha.Trim().Length > 0) { ultimaLinhaCod = Mascarar(linha); Registro.Info("ffmpeg: " + ultimaLinhaCod); }
+            {
+                if (linha.StartsWith("frame="))
+                {
+                    // (0.1.23) "speed=0.93x": abaixo de 1 o codificador não está dando conta do tempo real
+                    var m = Regex.Match(linha, @"speed=\s*([0-9.]+)x");
+                    if (m.Success && g == geracao && double.TryParse(m.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v)) VelocidadeCod = v;
+                    continue;
+                }
+                if (linha.Trim().Length > 0) { ultimaLinhaCod = Mascarar(linha); Registro.Info("ffmpeg: " + ultimaLinhaCod); }
+            }
         }
 
         public object Estado()
@@ -415,7 +486,8 @@ namespace MiguelAngelusCast.Motor
         // ---------- um destino ----------
         sealed class Retransmissor
         {
-            readonly Transmissor t; readonly string id, nome, argsSaida; readonly bool rede;
+            readonly Transmissor t; readonly string id, nome; string argsSaida; readonly bool rede;
+            public string Args => argsSaida; public string Nome => nome; public bool Rede => rede;   // (0.1.23) para recomeçar igual
             Process p; readonly BlockingCollection<byte[]> fila = new BlockingCollection<byte[]>(600);
             volatile bool ativo; public string Estado = "conectando"; public int Kbps, Quedas;
             long bytes, atrasoEm = -10000; readonly Stopwatch relKbps = Stopwatch.StartNew();

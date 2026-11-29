@@ -130,7 +130,7 @@ namespace MiguelAngelusCast
                 mesa.AvisarSom();
                 _ = System.Threading.Tasks.Task.Run(() => { try { som.AtualizarExtras(mesa.EntradasDeSom()); } catch (Exception ex) { Registro.Erro("entradas extras", ex); } });
 
-                relogio.Tick += (s, e) => { Enviar(new { tipo = "numeros", qps = Math.Round(mesa.QpsReal, 1), ms = Math.Round(mesa.MsQuadro, 1), atrasos = mesa.Atrasos, faltas = som.Faltas, descartes = som.Descartes }); Enviar(saida.Estado()); };
+                relogio.Tick += (s, e) => { try { VigiarQualidade(); } catch (Exception ex) { Registro.Erro("qualidade automática", ex); } Enviar(new { tipo = "numeros", qps = Math.Round(mesa.QpsReal, 1), ms = Math.Round(mesa.MsQuadro, 1), atrasos = mesa.Atrasos, faltas = som.Faltas, descartes = som.Descartes }); Enviar(saida.Estado()); };
                 relogio.Start();
                 roteiro = new Roteiro(mesa, PrepararRastreio, () => rastreio);
                 roteiro.Mudou += () => { if (rotPendente) return; rotPendente = true; Na(() => { rotPendente = false; EnviarRoteiro(null); }); };
@@ -201,6 +201,51 @@ namespace MiguelAngelusCast
                 Na(() => EnviarYt(msg));
             });
         }
+        // (0.1.23) qualidade automática (pedido de 29/11/2026, depois da Missa com o som esticado): a cada segundo olha se o
+        // codificador dá conta do tempo real; a cada 30 s pergunta ao YouTube quanto ele está recebendo. Dois sinais ruins
+        // seguidos → baixa um degrau (6000 → 4500 → 3500 → 2500 → 1800). Depois de baixar, espera 90 s antes de decidir de novo.
+        int qLento, qRuins; DateTime qProxYt, qEsperaAte; bool qPerguntando;
+        void VigiarQualidade()
+        {
+            if (!saida.AoVivo || !saida.Cfg.QualidadeAuto) { qLento = qRuins = 0; qProxYt = DateTime.Now.AddSeconds(45); return; }
+            if (DateTime.Now < qEsperaAte) return;
+            // 1) o computador: speed do FFmpeg abaixo de 0,95 por 15 s seguidos
+            qLento = saida.VelocidadeCod < 0.95 ? qLento + 1 : 0;
+            if (qLento >= 15) { BaixarQualidade($"o computador não está dando conta de codificar ({saida.VelocidadeCod:0.00}× o tempo real)"); return; }
+            // 2) o YouTube: recebendo menos de 70% do que o Cast manda, duas vezes seguidas (só quando a live é do Cast)
+            if (DateTime.Now < qProxYt || qPerguntando || !YouTube.Conectado || ytPlanoB != null) return;
+            var dd = saida.Cfg.Destinos.FirstOrDefault(x => x.Tipo == "youtube");
+            if (dd == null || !dd.Ligado) return;
+            qProxYt = DateTime.Now.AddSeconds(30); qPerguntando = true;
+            int mandando = saida.Cfg.Kbps;
+            System.Threading.Tasks.Task.Run(async () =>
+            {
+                try
+                {
+                    var (estado, recebido, aviso) = await YouTube.Saude();
+                    Na(() =>
+                    {
+                        qPerguntando = false;
+                        if (!saida.AoVivo || saida.Cfg.Kbps != mandando) return;
+                        bool ruim = recebido > 0 && recebido < mandando * 0.7;
+                        qRuins = ruim ? qRuins + 1 : 0;
+                        if (ruim) Registro.Info($"qualidade: o YouTube recebe {recebido:0} de {mandando} kbps ({estado}) — {qRuins}ª vez");
+                        if (qRuins >= 2) BaixarQualidade($"o YouTube está recebendo só {recebido:0} de {mandando} kbps");
+                    });
+                }
+                catch (Exception ex) { Na(() => qPerguntando = false); Registro.Info("qualidade: não deu para ler a saúde da live: " + ex.Message); }
+            });
+        }
+        void BaixarQualidade(string motivo)
+        {
+            qLento = qRuins = 0; qEsperaAte = DateTime.Now.AddSeconds(90); qProxYt = qEsperaAte.AddSeconds(30);
+            int atual = saida.Cfg.Kbps, novo = Transmissor.Degraus.FirstOrDefault(d => d < atual);
+            if (novo == 0) { Enviar(new { tipo = "aviso", texto = $"⚠ {motivo}, e a qualidade já está no mínimo ({atual} kbps)." }); return; }
+            var e = saida.TrocarKbps(novo, motivo);
+            var txt = e == null ? $"⬇ Qualidade baixada sozinha para {novo} kbps: {motivo}. (Ajustes › Transmissão)" : $"⚠ Não deu para baixar a qualidade: {e}";
+            Enviar(new { tipo = "aviso", texto = txt }); roteiro?.AvisoExtra(txt); EnviarSaidaCfg();
+        }
+
         void VerYtSaida()
         {
             var ar = saida.AoVivo; if (ar == ytArAntes) return; ytArAntes = ar;
@@ -514,7 +559,7 @@ namespace MiguelAngelusCast
 
         void EnviarSaidaCfg() => Enviar(new
         {
-            tipo = "saidaCfg", kbps = saida.Cfg.Kbps, codificador = saida.Cfg.Codificador, detectado = saida.Cfg.CodificadorDetectado,
+            tipo = "saidaCfg", kbps = saida.Cfg.Kbps, codificador = saida.Cfg.Codificador, detectado = saida.Cfg.CodificadorDetectado, qualidadeAuto = saida.Cfg.QualidadeAuto,
             pasta = saida.Cfg.PastaGravacao, temFfmpeg = File.Exists(Transmissor.Ffmpeg),
             destinos = saida.Cfg.Destinos.Select(x => new { id = x.Id, nome = x.Nome, tipo = x.Tipo, servidor = x.Servidor, ligado = x.Ligado, chave = Cofre.Mascara("chave:" + x.Id) })
         });
@@ -1591,10 +1636,17 @@ namespace MiguelAngelusCast
                         break;
                     }
                 case "salvarSaida":
-                    saida.Cfg.Kbps = Math.Clamp(Num("kbps", saida.Cfg.Kbps), 1000, 12000);
-                    if (Txt("codificador") != null) saida.Cfg.Codificador = Txt("codificador");
-                    saida.Salvar(); EnviarSaidaCfg();
+                    {
+                        // (0.1.23) com a live/gravação no ar, a qualidade nova vale na hora (reinicia o codificador ~3 s)
+                        int k = Math.Clamp(Num("kbps", saida.Cfg.Kbps), 1000, 12000);
+                        bool trocouCod = Txt("codificador") != null && Txt("codificador") != saida.Cfg.Codificador;
+                        if (Txt("codificador") != null) saida.Cfg.Codificador = Txt("codificador");
+                        if (k != saida.Cfg.Kbps) { var e2 = saida.TrocarKbps(k, "escolhida no Ajustes"); if (e2 != null) Enviar(new { tipo = "aviso", texto = e2 }); }
+                        saida.Salvar(); EnviarSaidaCfg();
+                        if (trocouCod && (saida.AoVivo || saida.Gravando)) Enviar(new { tipo = "aviso", texto = "O codificador novo vale na próxima vez que a transmissão começar." });
+                    }
                     break;
+                case "qualidadeAuto": saida.Cfg.QualidadeAuto = Sim("on"); saida.Salvar(); EnviarSaidaCfg(); break;   // (0.1.23)
                 case "escolherPasta":
                     using (var fb = new FolderBrowserDialog { Description = "Pasta das gravações", SelectedPath = saida.Cfg.PastaGravacao, UseDescriptionForTitle = true })
                         if (fb.ShowDialog(this) == DialogResult.OK) { saida.Cfg.PastaGravacao = fb.SelectedPath; saida.Salvar(); EnviarSaidaCfg(); }
@@ -1825,7 +1877,8 @@ namespace MiguelAngelusCast
                     System.Threading.Tasks.Task.Run(() =>
                     {
                         var ok = Transmissor.OrdemCodificadores.Where(Transmissor.Testar).ToList();
-                        Na(() => Enviar(new { tipo = "codificadores", lista = ok }));
+                        var motivos = Transmissor.MotivoFalha.ToDictionary(k => k.Key, k => k.Value);
+                        Na(() => Enviar(new { tipo = "codificadores", lista = ok, motivos }));
                     });
                     break;
                 case "botoesPedir": EnviarBotoes(null); break;

@@ -952,7 +952,9 @@
               <option value="3500">3.500 kbps</option>
               <option value="4500">4.500 kbps (recomendado 1080p)</option>
               <option value="6000">6.000 kbps (internet boa)</option>
+              <option value="8000">8.000 kbps (placa de vídeo + internet muito boa)</option>
             </select></label>
+          <label class="dica" style="display:flex;gap:6px;align-items:center" title="Se o YouTube estiver recebendo bem menos do que o Cast manda, ou se o computador não der conta de codificar, o Cast baixa um degrau (6.000 → 4.500 → 3.500 → 2.500…). A troca reinicia o envio por ~3 s; a live continua e a gravação segue num arquivo novo. Não sobe sozinho de volta."><input type="checkbox" id="ajQualAuto" style="margin:0;width:auto" checked> baixar a qualidade sozinho se a internet ou o computador não derem conta</label>
           <label class="c2">Codificador
             <select id="ajCod"><option value="auto">Automático</option></select></label>
           <button id="btnTestarCod" class="peq">Testar codificadores</button>

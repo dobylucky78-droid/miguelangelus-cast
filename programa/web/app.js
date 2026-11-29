@@ -117,7 +117,13 @@ if (NO_APP) {
     else if (m.tipo === 'rotVideoEscolhido') videoEscolhido(m);
     else if (m.tipo === 'somCfg') renderSomCfg(m);
     else if (m.tipo === 'saidaCfg') renderAjSaida(m);
-    else if (m.tipo === 'codificadores') { codTestados = m.lista; $('#ajCodInfo').textContent = m.lista.length ? 'Funcionam aqui: ' + m.lista.map(nomeCod).join(', ') : 'Nenhum codificador funcionou.'; renderCod(); }
+    else if (m.tipo === 'codificadores') {
+      codTestados = m.lista;
+      // (0.1.23) e por que os da placa não funcionaram (ex.: driver da NVIDIA velho)
+      const falhas = Object.entries(m.motivos || {}).filter(([c]) => /qsv|nvenc|amf/.test(c) && !/não há placa/.test(m.motivos[c])).map(([c, t]) => nomeCod(c) + ': ' + t);
+      $('#ajCodInfo').textContent = (m.lista.length ? 'Funcionam aqui: ' + m.lista.map(nomeCod).join(', ') : 'Nenhum codificador funcionou.') + (falhas.length ? ' · Não funcionou: ' + falhas.join(' · ') : '');
+      renderCod();
+    }
     else if (m.tipo === 'aviso') { $('#avisoSaida').textContent = m.texto; setTimeout(() => $('#avisoSaida').textContent = '', 12000); }
   });
   enviar({ tipo: 'pronto' }); enviar({ tipo: 'rotPedir' }); enviar({ tipo: 'camPedir' }); enviar({ tipo: 'rtPessoas' });
@@ -453,6 +459,7 @@ function renderAjSaida(m) {
     </div>`).join('');
   $('#ajKbps').value = String(m.kbps);
   if (!$('#ajKbps').value) { $('#ajKbps').insertAdjacentHTML('beforeend', `<option value="${m.kbps}">${m.kbps} kbps</option>`); $('#ajKbps').value = String(m.kbps); }
+  $('#ajQualAuto').checked = m.qualidadeAuto !== false;
   renderCod();
   $('#ajPasta').value = m.pasta;
   $('#ajFfmpeg').textContent = m.temFfmpeg ? '' : 'Atenção: o FFmpeg não está na pasta do programa; sem ele não dá para gravar nem transmitir.';
@@ -475,6 +482,7 @@ $('#ajDestinos').addEventListener('change', e => {
   enviar({ tipo: 'salvarDestino', id: e.target.closest('.ajdest').dataset.id, ligado: e.target.checked });
 });
 $('#ajKbps').onchange = $('#ajCod').onchange = () => enviar({ tipo: 'salvarSaida', kbps: +$('#ajKbps').value, codificador: $('#ajCod').value });
+$('#ajQualAuto').onchange = e => enviar({ tipo: 'qualidadeAuto', on: e.target.checked });   // (0.1.23)
 $('#btnTestarCod').onclick = () => { $('#ajCodInfo').textContent = 'testando…'; enviar({ tipo: 'testarCodificadores' }); };
 $('#btnPasta').onclick = () => enviar({ tipo: 'escolherPasta' });
 $('#btnAbrirPasta').onclick = () => enviar({ tipo: 'abrirPasta' });
