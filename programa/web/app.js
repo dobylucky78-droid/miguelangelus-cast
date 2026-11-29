@@ -460,6 +460,7 @@ function renderAjSaida(m) {
   $('#ajKbps').value = String(m.kbps);
   if (!$('#ajKbps').value) { $('#ajKbps').insertAdjacentHTML('beforeend', `<option value="${m.kbps}">${m.kbps} kbps</option>`); $('#ajKbps').value = String(m.kbps); }
   $('#ajQualAuto').checked = m.qualidadeAuto !== false;
+  $('#ajAltura').value = String(m.altura === 720 ? 720 : 1080);   // (0.1.25)
   renderCod();
   $('#ajPasta').value = m.pasta;
   $('#ajFfmpeg').textContent = m.temFfmpeg ? '' : 'Atenção: o FFmpeg não está na pasta do programa; sem ele não dá para gravar nem transmitir.';
@@ -481,7 +482,7 @@ $('#ajDestinos').addEventListener('change', e => {
   if (e.target.dataset.c !== 'ligado') return;
   enviar({ tipo: 'salvarDestino', id: e.target.closest('.ajdest').dataset.id, ligado: e.target.checked });
 });
-$('#ajKbps').onchange = $('#ajCod').onchange = () => enviar({ tipo: 'salvarSaida', kbps: +$('#ajKbps').value, codificador: $('#ajCod').value });
+$('#ajKbps').onchange = $('#ajCod').onchange = $('#ajAltura').onchange = () => enviar({ tipo: 'salvarSaida', kbps: +$('#ajKbps').value, codificador: $('#ajCod').value, altura: +$('#ajAltura').value });
 $('#ajQualAuto').onchange = e => enviar({ tipo: 'qualidadeAuto', on: e.target.checked });   // (0.1.23)
 $('#btnTestarCod').onclick = () => { $('#ajCodInfo').textContent = 'testando…'; enviar({ tipo: 'testarCodificadores' }); };
 $('#btnPasta').onclick = () => enviar({ tipo: 'escolherPasta' });

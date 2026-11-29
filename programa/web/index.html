@@ -948,6 +948,7 @@
         <div class="linha" style="margin-top:14px">
           <label class="c2">Qualidade do vídeo
             <select id="ajKbps">
+              <option value="1800">1.800 kbps (computador fraco: use com 720p)</option>
               <option value="2500">2.500 kbps (internet fraca)</option>
               <option value="3500">3.500 kbps</option>
               <option value="4500">4.500 kbps (recomendado 1080p)</option>
@@ -955,6 +956,11 @@
               <option value="8000">8.000 kbps (placa de vídeo + internet muito boa)</option>
             </select></label>
           <label class="dica" style="display:flex;gap:6px;align-items:center" title="Se o YouTube estiver recebendo bem menos do que o Cast manda, ou se o computador não der conta de codificar, o Cast baixa um degrau (6.000 → 4.500 → 3.500 → 2.500…). A troca reinicia o envio por ~3 s; a live continua e a gravação segue num arquivo novo. Não sobe sozinho de volta."><input type="checkbox" id="ajQualAuto" style="margin:0;width:auto" checked> baixar a qualidade sozinho se a internet ou o computador não derem conta</label>
+          <label class="c2">Resolução da transmissão
+            <select id="ajAltura" title="Vale para a live e para as gravações (o codificador é um só). Com o codificador do processador (OpenH264) e pouca taxa, 720p fica mais nítido.">
+              <option value="1080">1080p (1920×1080)</option>
+              <option value="720">720p (1280×720): mais nítido com taxa baixa</option>
+            </select></label>
           <label class="c2">Codificador
             <select id="ajCod"><option value="auto">Automático</option></select></label>
           <button id="btnTestarCod" class="peq">Testar codificadores</button>

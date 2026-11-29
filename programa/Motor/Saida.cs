@@ -41,6 +41,9 @@ namespace MiguelAngelusCast.Motor
         public string GravarAuto { get; set; }
         public int GravarAntesMin { get; set; } = 5;
         public bool QualidadeAuto { get; set; } = true;   // (0.1.23) baixa a taxa sozinho se o YouTube/computador não derem conta
+        // (0.1.25) resolução do que sai (live E gravações: o codificador é um só): 1080 ou 720. A mesa continua em 1080p.
+        // Missa de 29/11/2026 19h: OpenH264 a 1800 kbps em 1080p deixou o som perfeito mas a imagem borrada; 720p na mesma taxa fica nítido.
+        public int AlturaSaida { get; set; } = 1080;
         public List<DestinoCfg> Destinos { get; set; } = new List<DestinoCfg>();
     }
 
@@ -93,7 +96,16 @@ namespace MiguelAngelusCast.Motor
             Cfg.GravarAuto ??= Cfg.GravarComLive ? "live" : "";
             if (!ModosGravarAuto.Contains(Cfg.GravarAuto)) Cfg.GravarAuto = "";
             Cfg.GravarComLive = Cfg.GravarAuto == "live";
+            if (Cfg.AlturaSaida != 720) Cfg.AlturaSaida = 1080;
         }
+        // (0.1.25) "-vf scale=…" quando a saída é menor que a mesa (o FFmpeg reduz; leve para o computador)
+        string ArgsEscala()
+        {
+            int a = Cfg.AlturaSaida; if (a >= A || a <= 0) return "";
+            int l = (int)Math.Round(L * (double)a / A / 2) * 2;
+            return $"-vf scale={l}:{a}:flags=bicubic ";
+        }
+        public string ResolucaoSaida => Cfg.AlturaSaida >= A ? $"{L}x{A}" : $"{(int)Math.Round(L * (double)Cfg.AlturaSaida / A / 2) * 2}x{Cfg.AlturaSaida}";
         public static readonly string[] ModosGravarAuto = { "", "live", "camera", "horario" };
         public void Salvar() { try { File.WriteAllText(arquivoCfg, JsonSerializer.Serialize(Cfg, new JsonSerializerOptions { WriteIndented = true })); } catch (Exception e) { Registro.Erro("gravar saida.json", e); } }
 
@@ -243,14 +255,14 @@ namespace MiguelAngelusCast.Motor
             var args = $"-hide_banner -loglevel warning -stats_period 1 -stats " +
                        $"-f rawvideo -pix_fmt yuv420p -video_size {L}x{A} -framerate {Qps} -i pipe:0 " +
                        $"-f f32le -ar {Som.Taxa} -ac 2 -i \\\\.\\pipe\\{nomeCano} " +
-                       $"-map 0:v -map 1:a {ArgsVideo(c, Cfg.Kbps)} -g {Qps * 2} -keyint_min {Qps * 2} " +
+                       $"-map 0:v -map 1:a {ArgsEscala()}{ArgsVideo(c, Cfg.Kbps)} -g {Qps * 2} -keyint_min {Qps * 2} " +
                        $"-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv " +
                        $"-c:a aac -b:a {Cfg.KbpsAudio}k -ar 48000 -bsf:v h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0,dump_extra -f mpegts -flush_packets 1 pipe:1";
             cod = new Process { StartInfo = new ProcessStartInfo(Ffmpeg, args) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true } };
             cod.Start();
             try { cod.PriorityClass = ProcessPriorityClass.AboveNormal; } catch { }
             codRodando = true;
-            Registro.Info($"codificador: {c} {Cfg.Kbps} kbps {L}x{A} {Qps} q/s");
+            Registro.Info($"codificador: {c} {Cfg.Kbps} kbps {ResolucaoSaida} {Qps} q/s");
             relogioCod = Stopwatch.StartNew();
             escritor = new Thread(Escrever) { IsBackground = true, Name = "cod escrita", Priority = ThreadPriority.AboveNormal }; escritor.Start();
             escritorAudio = new Thread(EscreverAudio) { IsBackground = true, Name = "cod audio", Priority = ThreadPriority.AboveNormal }; escritorAudio.Start();
@@ -330,6 +342,25 @@ namespace MiguelAngelusCast.Motor
                 Cfg.Kbps = kbps; Salvar();
                 if (!codRodando) return null;
                 Registro.Info($"qualidade: {kbps} kbps ({motivo}) — reiniciando o codificador");
+                return Reiniciar();
+            }
+        }
+        // (0.1.25) troca a resolução de saída; com a live/gravação no ar reinicia o codificador (~3 s), como a troca de kbps
+        public string TrocarAltura(int altura, string motivo)
+        {
+            lock (trava)
+            {
+                altura = altura == 720 ? 720 : 1080;
+                if (altura == Cfg.AlturaSaida) return null;
+                Cfg.AlturaSaida = altura; Salvar();
+                if (!codRodando) { Mudou?.Invoke(); return null; }
+                Registro.Info($"resolução: {ResolucaoSaida} ({motivo}) — reiniciando o codificador");
+                return Reiniciar();
+            }
+        }
+        string Reiniciar()
+        {
+            {
                 codRodando = false; Interlocked.Increment(ref geracao);
                 var velho = cod; var canoVelho = canoAudio;
                 try { velho.StandardInput.Close(); } catch { }

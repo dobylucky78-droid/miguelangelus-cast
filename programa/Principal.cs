@@ -559,7 +559,7 @@ namespace MiguelAngelusCast
 
         void EnviarSaidaCfg() => Enviar(new
         {
-            tipo = "saidaCfg", kbps = saida.Cfg.Kbps, codificador = saida.Cfg.Codificador, detectado = saida.Cfg.CodificadorDetectado, qualidadeAuto = saida.Cfg.QualidadeAuto,
+            tipo = "saidaCfg", kbps = saida.Cfg.Kbps, codificador = saida.Cfg.Codificador, detectado = saida.Cfg.CodificadorDetectado, qualidadeAuto = saida.Cfg.QualidadeAuto, altura = saida.Cfg.AlturaSaida,
             pasta = saida.Cfg.PastaGravacao, temFfmpeg = File.Exists(Transmissor.Ffmpeg),
             destinos = saida.Cfg.Destinos.Select(x => new { id = x.Id, nome = x.Nome, tipo = x.Tipo, servidor = x.Servidor, ligado = x.Ligado, chave = Cofre.Mascara("chave:" + x.Id) })
         });
@@ -1642,6 +1642,8 @@ namespace MiguelAngelusCast
                         bool trocouCod = Txt("codificador") != null && Txt("codificador") != saida.Cfg.Codificador;
                         if (Txt("codificador") != null) saida.Cfg.Codificador = Txt("codificador");
                         if (k != saida.Cfg.Kbps) { var e2 = saida.TrocarKbps(k, "escolhida no Ajustes"); if (e2 != null) Enviar(new { tipo = "aviso", texto = e2 }); }
+                        int alt = Num("altura", saida.Cfg.AlturaSaida);   // (0.1.25)
+                        if (alt != saida.Cfg.AlturaSaida) { var e3 = saida.TrocarAltura(alt, "escolhida no Ajustes"); if (e3 != null) Enviar(new { tipo = "aviso", texto = e3 }); }
                         saida.Salvar(); EnviarSaidaCfg();
                         if (trocouCod && (saida.AoVivo || saida.Gravando)) Enviar(new { tipo = "aviso", texto = "O codificador novo vale na próxima vez que a transmissão começar." });
                     }
