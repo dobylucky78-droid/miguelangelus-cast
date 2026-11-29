@@ -125,7 +125,6 @@ namespace MiguelAngelusCast.Motor
                 else
                 {
                     if (rets.TryGetValue("gravacao", out var r)) { r.Parar(); rets.Remove("gravacao"); }
-                    if (!AoVivo && rets.TryGetValue("parte", out var rp)) { rp.Parar(); rets.Remove("parte"); ParteNome = null; relParte = null; }
                     Gravando = false; relGrav = null; gravouSozinho = false; Registro.Info("gravação parada");
                     PararCodificadorSeOcioso();
                 }
@@ -169,7 +168,10 @@ namespace MiguelAngelusCast.Motor
                     Registro.Info($"gravação do momento \"{ParteNome}\" parada ({relParte?.Elapsed:hh\\:mm\\:ss}): {arquivoParte}");
                     ParteNome = null; relParte = null;
                 }
-                if (nome != null && (AoVivo || Gravando) && codRodando)
+                // (0.1.23) grava o momento mesmo sem live nem gravação (ex.: plano B pelo OBS): liga o codificador só para ele
+                string erroCod = nome != null ? GarantirCodificador() : null;
+                if (erroCod != null) { Registro.Info("não deu para gravar o momento à parte: " + erroCod); Mudou?.Invoke(); return erroCod; }
+                if (nome != null && codRodando)
                 {
                     var pasta = Path.Combine(Cfg.PastaGravacao, "Momentos");
                     Directory.CreateDirectory(pasta);
@@ -185,7 +187,7 @@ namespace MiguelAngelusCast.Motor
                 else if (nome == null) PararCodificadorSeOcioso();
             }
             Mudou?.Invoke();
-            return ParteNome != null ? null : nome == null ? null : "a live ou a gravação não está ligada";
+            return ParteNome != null ? null : nome == null ? null : "o codificador não ligou";
         }
 
         public string Transmitir(bool ligar)
@@ -211,7 +213,7 @@ namespace MiguelAngelusCast.Motor
                 }
                 else
                 {
-                    foreach (var k in rets.Keys.Where(k => k != "gravacao" && (k != "parte" || !Gravando)).ToList()) { rets[k].Parar(); rets.Remove(k); }
+                    foreach (var k in rets.Keys.Where(k => k != "gravacao" && k != "parte").ToList()) { rets[k].Parar(); rets.Remove(k); }   // (0.1.23) o momento à parte segue gravando
                     if (!rets.ContainsKey("parte")) { ParteNome = null; relParte = null; }
                     AoVivo = false; relAr = null; Registro.Info("transmissão encerrada");
                     PararCodificadorSeOcioso();
@@ -299,7 +301,7 @@ namespace MiguelAngelusCast.Motor
 
         void PararCodificadorSeOcioso()
         {
-            if (AoVivo || Gravando || !codRodando) return;
+            if (AoVivo || Gravando || ParteNome != null || !codRodando) return;
             codRodando = false;
             try { cod.StandardInput.Close(); } catch { }
             try { canoAudio?.Dispose(); } catch { }

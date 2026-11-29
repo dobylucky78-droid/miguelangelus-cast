@@ -398,6 +398,36 @@ namespace MiguelAngelusCast.Motor
             fase("no ar");
         }
 
+        // (0.1.23) Plano B: a live tem de continuar no ar sem o sinal do Cast (o OBS entra com a mesma chave).
+        // Tira o "encerrar sozinha quando o sinal parar" da live. O YouTube pede todos os campos de contentDetails no update:
+        // lê os de agora e devolve iguais, só com enableAutoStop = false.
+        public static async Task ManterSemSinal(string id)
+        {
+            var d = await Chamar(HttpMethod.Get, "liveBroadcasts?part=contentDetails&id=" + Uri.EscapeDataString(id));
+            var cd = d?["items"]?[0]?["contentDetails"]?.AsObject() ?? throw new InvalidOperationException("a live não foi encontrada no YouTube");
+            if ((bool?)cd["enableAutoStop"] == false) return;
+            var novo = new JsonObject();
+            foreach (var k in new[] { "enableClosedCaptions", "closedCaptionsType", "enableContentEncryption", "enableDvr", "enableEmbed", "recordFromStart",
+                                      "startWithSlate", "enableAutoStart", "enableLowLatency", "latencyPreference", "projection" })
+                if (cd[k] != null) novo[k] = cd[k].DeepClone();
+            var ms = cd["monitorStream"];
+            novo["monitorStream"] = new JsonObject
+            {
+                ["enableMonitorStream"] = (bool?)ms?["enableMonitorStream"] ?? true,
+                ["broadcastStreamDelayMs"] = (int?)ms?["broadcastStreamDelayMs"] ?? 0
+            };
+            novo["enableAutoStop"] = false;
+            await Chamar(HttpMethod.Put, "liveBroadcasts?part=contentDetails", new JsonObject { ["id"] = id, ["contentDetails"] = novo });
+            Registro.Info("YouTube: live " + id + " sem fim automático (plano B)");
+        }
+
+        // (0.1.23) servidor e chave do Cast, para o OBS (plano B) entrar na MESMA live
+        public static async Task<(string servidor, string chave)> ChaveParaPlanoB()
+        {
+            var (_, servidor, chave) = await ChaveDoCast();
+            return (servidor, chave);
+        }
+
         // Termina a live no YouTube (só se estiver no ar; em teste, fica para usar de novo)
         public static async Task<bool> Encerrar(string id)
         {

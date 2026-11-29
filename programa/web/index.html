@@ -296,6 +296,14 @@
         <span id="ytVivoTxt" style="flex:1"></span>
         <button class="peq" id="ytVivoStudio" title="Ver a prévia no YouTube Studio">Prévia no Studio</button>
         <button class="vivo" id="ytVivoBtn">Entrar ao vivo no YouTube</button>
+        <button class="peq" id="ytPlanoB" hidden title="Para de mandar SEM encerrar a live: o OBS (ou outro programa) entra na mesma live com a chave do Cast">⏸ Plano B (OBS)</button>
+        <button class="peq" id="ytVerChave" hidden>🔑 Servidor e chave</button>
+        <button class="peq" id="ytEncerrar" hidden title="Termina a live no YouTube (quem assiste vê que acabou)">⏹ Encerrar a live</button>
+        <div id="ytChaveBox" class="dica" hidden style="width:100%;margin-top:6px">
+          No OBS: <b>Configurações › Transmissão</b> › Serviço <b>Personalizado</b> (ou YouTube, "usar chave"), cole o servidor e a chave e clique em <b>Iniciar transmissão</b>. A live continua a mesma.
+          <div class="linha" style="margin-top:4px"><span>Servidor</span><input id="ytChaveSrv" readonly style="flex:1"><button class="peq" data-copiar="ytChaveSrv">Copiar</button></div>
+          <div class="linha" style="margin-top:4px"><span>Chave</span><input id="ytChaveK" type="password" readonly style="flex:1"><button class="peq" id="ytChaveVer">👁</button><button class="peq" data-copiar="ytChaveK">Copiar</button></div>
+        </div>
       </div>
       <div id="avisoSaida" class="erro"></div>
       <div class="rodape">

@@ -101,6 +101,7 @@ if (NO_APP) {
     else if (m.tipo === 'rede') renderRede(m);
     else if (m.tipo === 'miguel') { splashMiguel(m); renderMiguel(m); }
     else if (m.tipo === 'yt') renderYt(m);
+    else if (m.tipo === 'ytChave') renderYtChave(m);
     else if (m.tipo === 'rtPessoas') { renderPessoas(m); PESSOAS = m.lista || []; if (!document.activeElement?.closest('#roLista')) renderRoLista(); }
     else if (m.tipo === 'sobre') { $('#soVersao').textContent = 'versão ' + m.versao; $('#soDados').textContent = m.dados; }
     else if (m.tipo === 'backupMsg') $('#bkMsg').textContent = m.msg;
@@ -854,7 +855,7 @@ function renderRoLista() {
     // (0.1.15) 🎙 gravar à parte (cortes da homilia): automático = só a Homilia
     const autoGrava = /(^|[^a-z])homilia([^a-z]|$)/.test((m.Nome || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase());
     const grava = m.GravarParte ?? autoGrava;
-    const btnGrava = `<button class="peq ${grava ? 'ligado' : ''}" data-a="gravaParte" title="Grava este momento num arquivo à parte (pasta de gravações › Momentos), para fazer cortes para o Instagram. Só com a live ou a gravação ligadas. Clique para trocar: automático (só a Homilia) → sempre → nunca" ${grava ? '' : 'style="opacity:.55"'}>🎙${grava ? ' grava à parte' : m.GravarParte === false ? ' nunca grava' : ''}${m.GravarParte == null && grava ? ' (automático)' : ''}</button>`;
+    const btnGrava = `<button class="peq ${grava ? 'ligado' : ''}" data-a="gravaParte" title="Grava este momento num arquivo à parte (pasta de gravações › Momentos), para fazer cortes para o Instagram. Grava mesmo sem a live nem a gravação ligadas (ex.: plano B pelo OBS). Clique para trocar: automático (só a Homilia) → sempre → nunca" ${grava ? '' : 'style="opacity:.55"'}>🎙${grava ? ' grava à parte' : m.GravarParte === false ? ' nunca grava' : ''}${m.GravarParte == null && grava ? ' (automático)' : ''}</button>`;
     const extra = `<div class="ro-extra" data-i="${i}">${comCam ? `<button class="peq" data-a="outra" title="Outra cena (outra câmera) para este momento: o Cast escolhe a que não está no ar">+ outra câmera</button>` : ''}${btnGrava}
       ${RO.seguir ? `<label class="dica">No MiguelAngelus: <input data-c="Miguel" value="${esc(m.Miguel || '')}" placeholder="automático (pelo nome)" title="Como este momento aparece no roteiro do MiguelAngelus, separado por vírgulas (ex.: Glória, Hino de louvor). Vazio = pelo nome do momento."></label>` : ''}</div>`;
     return `<div class="romomento ${i === RO.preparado ? 'prep' : ''}"><div class="rolinha ${i === RO.agora ? 'agora' : ''}" data-i="${i}">
@@ -1223,12 +1224,19 @@ function renderYt(m) {
 // (0.1.0) faixa do Ao vivo: sinal em teste → Entrar ao vivo
 function renderYtVivo() {
   const dh = YT.daHora, f = YT.fase || '', est = dh?.estado || '';
-  const mostrar = YT.conectado && dh && dh.doCast && (YT.aoVivoCast || f || est === 'live' || est === 'testing');
+  const planoB = !!YT.planoB && dh && YT.planoB === dh.id;
+  const mostrar = YT.conectado && dh && dh.doCast && (YT.aoVivoCast || f || est === 'live' || est === 'testing' || planoB);
   $('#ytVivo').hidden = !mostrar; if (!mostrar) return;
   const noAr = est === 'live' || est === 'liveStarting' || f === 'no ar';
   const teste = !noAr && (est === 'testing' || f === 'em teste');
+  // (0.1.23) ⏸ Plano B: só com a live no ar e o Cast mandando; depois, a chave e o ⏹ Encerrar
+  $('#ytPlanoB').hidden = !(noAr && YT.aoVivoCast && !planoB);
+  $('#ytVerChave').hidden = !planoB;
+  $('#ytEncerrar').hidden = !(planoB || (noAr && !YT.aoVivoCast));
+  if (!planoB) $('#ytChaveBox').hidden = true;
   $('#ytVivoDot').style.background = noAr ? 'var(--vivo)' : teste ? 'var(--ok)' : 'var(--av, #e0a800)';
-  $('#ytVivoTxt').innerHTML = noAr ? '<b>YouTube: AO VIVO</b> · ' + esc(PRIV[dh.privacidade] || '') + ' · termina quando você encerrar a transmissão'
+  $('#ytVivoTxt').innerHTML = planoB && !YT.aoVivoCast ? '<b>YouTube: AO VIVO pelo plano B</b> · o Cast não está mandando; a live espera o OBS (mesma chave). Iniciar a transmissão no Cast volta para ele.'
+    : noAr ? '<b>YouTube: AO VIVO</b> · ' + esc(PRIV[dh.privacidade] || '') + ' · termina quando você encerrar a transmissão'
     : teste ? '<b>YouTube: em teste</b> · o sinal está chegando; só vocês veem a prévia no Studio. Ninguém de fora vê ainda.'
     : !YT.aoVivoCast ? 'YouTube: live agendada, esperando você iniciar a transmissão'
     : 'YouTube: ' + esc(f || 'preparando…');
@@ -1236,6 +1244,25 @@ function renderYtVivo() {
   $('#ytVivoBtn').disabled = !YT.aoVivoCast || !!f && !teste;
 }
 $('#ytVivoStudio').onclick = () => YT.daHora && enviar({ tipo: 'ytAbrir', url: YT.daHora.studio });
+// (0.1.23) ⏸ Plano B / 🔑 chave / ⏹ Encerrar
+$('#ytPlanoB').onclick = () => {
+  const dh = YT.daHora; if (!dh) return;
+  if (confirm('PLANO B: o Cast para de mandar, mas a live CONTINUA no ar no YouTube.\n\nDepois, no OBS, use o servidor e a chave que vão aparecer aqui e clique em Iniciar transmissão: ele entra na mesma live.\n\nNo fim, encerre a live pelo botão ⏹ Encerrar a live (ou no Studio).')) enviar({ tipo: 'ytPlanoB', id: dh.id });
+};
+$('#ytVerChave').onclick = () => enviar({ tipo: 'ytChave' });
+$('#ytEncerrar').onclick = () => {
+  const dh = YT.daHora; if (!dh) return;
+  if (confirm('ENCERRAR a live no YouTube agora?\n\nQuem assiste vê que acabou. Se o OBS ainda estiver mandando, pare ele também.')) enviar({ tipo: 'ytEncerrar', id: dh.id });
+};
+function renderYtChave(m) {
+  $('#ytChaveSrv').value = m.servidor || ''; $('#ytChaveK').value = m.chave || ''; $('#ytChaveK').type = 'password';
+  $('#ytChaveBox').hidden = false;
+}
+$('#ytChaveVer').onclick = () => { const k = $('#ytChaveK'); k.type = k.type === 'password' ? 'text' : 'password'; };
+$('#ytChaveBox').addEventListener('click', e => {
+  const b = e.target.closest('[data-copiar]'); if (!b) return;
+  navigator.clipboard.writeText($('#' + b.dataset.copiar).value).then(() => { const t = b.textContent; b.textContent = 'Copiado ✓'; setTimeout(() => b.textContent = t, 2000); });
+});
 $('#ytVivoBtn').onclick = () => {
   const dh = YT.daHora; if (!dh) return;
   if (confirm(`ENTRAR AO VIVO no YouTube agora?\n\n"${dh.titulo}" (${PRIV[dh.privacidade] || dh.privacidade})\n\nQuem tem o link (ou o canal, se for pública) passa a ver.`)) enviar({ tipo: 'ytAoVivo', id: dh.id });

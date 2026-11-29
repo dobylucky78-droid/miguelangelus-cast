@@ -42,6 +42,9 @@ namespace MiguelAngelusCast
             WindowState = FormWindowState.Maximized;
             Controls.Add(web);
             Load += async (s, e) => await Iniciar();
+            // (0.1.23) a barra de tarefas pede o ícone logo ao abrir; se a tela está ocupada iniciando (som, mesa, NDI),
+            // o Windows põe o ícone genérico e não pergunta de novo. Reafirma o ícone depois que a abertura assenta.
+            Shown += async (s, e) => { foreach (var ms in new[] { 3000, 10000, 30000 }) { await System.Threading.Tasks.Task.Delay(ms); ReafirmarIcone(); } };
             FormClosing += (s, e) =>
             {
                 if ((saida.AoVivo || saida.Gravando) && MessageBox.Show(this, (saida.AoVivo ? "A transmissão está no ar" : "A gravação está ligada") + ".\n\nEncerrar e fechar o Cast?", "MiguelAngelus Cast", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
@@ -51,6 +54,29 @@ namespace MiguelAngelusCast
                 if (Nuvem.Ligada) try { System.Threading.Tasks.Task.Run(() => Nuvem.Sincronizar(false)).Wait(8000); } catch { }
                 Registro.Info("fechou");
             };
+        }
+
+        // (0.1.23) Dois remédios: (1) ícone também na CLASSE da janela — é o reserva que a barra usa quando a janela
+        // não responde a tempo (antes era 0); (2) depois de abrir, troca por um ícone novo (handle novo), o que obriga
+        // a barra a redesenhar — reenviar o MESMO ícone não adianta (testado 23/11).
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetClassLongPtrW")] static extern IntPtr SetClassLongPtr(IntPtr h, int i, IntPtr v);
+        static Icon iconeClasseG, iconeClasseP;
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try
+            {
+                iconeClasseG ??= Icon.ExtractIcon(Application.ExecutablePath, 0, 32);
+                iconeClasseP ??= Icon.ExtractIcon(Application.ExecutablePath, 0, 16);
+                if (iconeClasseG != null) SetClassLongPtr(Handle, -14, iconeClasseG.Handle);   // GCLP_HICON
+                if (iconeClasseP != null) SetClassLongPtr(Handle, -34, iconeClasseP.Handle);   // GCLP_HICONSM
+            }
+            catch { }
+        }
+        void ReafirmarIcone()
+        {
+            try { if (IsDisposed) return; var novo = Icon.ExtractAssociatedIcon(Application.ExecutablePath); if (novo != null) Icon = novo; }
+            catch { }
         }
 
         async System.Threading.Tasks.Task Iniciar()
@@ -161,6 +187,8 @@ namespace MiguelAngelusCast
         bool ytOcupado; System.Threading.Timer ytRelogio;
         // (0.1.0) Iniciar transmissão → o sinal chega ao YouTube em TESTE; "Entrar ao vivo" põe no ar; Encerrar termina a live
         bool ytArAntes; string ytFase = "", ytFaseId; volatile bool ytParar;
+        // (0.1.23) ⏸ Plano B: o Cast parou de mandar mas a live continua no YouTube (o OBS entra com a mesma chave)
+        string ytPlanoB;      // id da live que ficou no ar sem o Cast (null = não)
         void YtFase(string f) => Na(() => { ytFase = f; EnviarYt(); });
         void YtFundo(Func<System.Threading.Tasks.Task<string>> f)
         {
@@ -182,6 +210,8 @@ namespace MiguelAngelusCast
             {
                 var l = YouTube.DaHora(Capa.Cfg.Quando);
                 if (l == null || !l.DoCast) { ytFase = ""; EnviarYt(); return; }
+                if (ytPlanoB == l.Id) Registro.Info("YouTube: o Cast voltou a mandar para a live do plano B " + l.Id);
+                ytPlanoB = null;
                 ytParar = false; ytFaseId = l.Id; ytFase = "esperando o sinal…"; EnviarYt();
                 Registro.Info("YouTube: sinal para a live " + l.Id);
                 YtFundo(() => YouTube.PorEmTeste(l.Id, YtFase, () => ytParar));
@@ -189,7 +219,8 @@ namespace MiguelAngelusCast
             else
             {
                 ytParar = true; var id = ytFaseId; ytFaseId = null; ytFase = ""; EnviarYt();
-                if (id != null) YtFundo(async () => await YouTube.Encerrar(id) ? "Live encerrada no YouTube." : null);
+                // (0.1.23) no plano B a live fica no ar para o OBS; só se encerra pelo botão "⏹ Encerrar a live"
+                if (id != null && id != ytPlanoB) YtFundo(async () => await YouTube.Encerrar(id) ? "Live encerrada no YouTube." : null);
             }
         }
         void YtTrabalho(string inicio, Func<System.Threading.Tasks.Task<string>> f)
@@ -210,7 +241,7 @@ namespace MiguelAngelusCast
             object L(LiveYt x) => x == null ? null : new { id = x.Id, titulo = x.Titulo, inicio = x.Inicio, doCast = x.DoCast, autoInicio = x.AutoInicio, quandoTxt = x.Inicio == default ? "" : Capa.DataLonga(x.Inicio) + ", " + Capa.Hora(x.Inicio), privacidade = x.Privacidade, estado = x.Estado, link = x.Link, studio = x.Studio, miniatura = x.Miniatura };
             Enviar(new
             {
-                tipo = "yt", msg, ocupado = ytOcupado, fase = ytFase, aoVivoCast = saida.AoVivo, temCliente = YouTube.TemCliente, conectado = YouTube.Conectado, canal = YouTube.Canal, erro = YouTube.Erro,
+                tipo = "yt", msg, ocupado = ytOcupado, fase = ytFase, aoVivoCast = saida.AoVivo, planoB = ytPlanoB, temCliente = YouTube.TemCliente, conectado = YouTube.Conectado, canal = YouTube.Canal, erro = YouTube.Erro,
                 lives = YouTube.Lives.Select(L).ToList(), daHora = L(daHora), tituloPadrao = TituloLive(c), descricaoPadrao = DescricaoLive(c),
                 privacidade = c.YtPrivacidade, descricao = c.YtDescricao, quandoTxt = Capa.DataLonga(c.Quando) + ", " + Capa.Hora(c.Quando)
             });
@@ -663,7 +694,8 @@ namespace MiguelAngelusCast
         {
             int i = roteiro.Agora;
             var m = i >= 0 && i < roteiro.Lista.Count ? roteiro.Lista[i] : null;
-            bool quer = m != null && m.GravaAParte && saida.GravarMomentos && (saida.AoVivo || saida.Gravando);
+            // (0.1.23) grava mesmo sem live nem gravação (plano B pelo OBS, Missa só gravada…)
+            bool quer = m != null && m.GravaAParte && saida.GravarMomentos;
             // (0.1.18) seguindo o MiguelAngelus: o telão já está em outro momento há 45 s (ex.: Creio) e ninguém apertou
             // Transição → a homilia acabou; o arquivo à parte fecha (não grava o resto da Missa nele)
             bool telaoSaiu = quer && roteiro.Seguir && roteiro.TelaoMomento >= 0 && roteiro.TelaoMomento != i && (DateTime.Now - roteiro.TelaoDesde).TotalSeconds > 45;
@@ -699,7 +731,7 @@ namespace MiguelAngelusCast
         DateTime proxEmPe;
         void VersaoEmPe()
         {
-            if (saida.AoVivo || saida.Gravando)
+            if (saida.AoVivo || saida.Gravando || saida.ParteNome != null)
             {
                 if (Vertical.Rodando) { Vertical.Parar(); Registro.Info("versão em pé: interrompida (live ou gravação ligada)"); }
                 if (Cortes.Rodando) { Cortes.Parar(); Registro.Info("transcrição/corte: interrompido (live ou gravação ligada)"); }
@@ -1237,6 +1269,40 @@ namespace MiguelAngelusCast
                         var id = Txt("id"); if (string.IsNullOrEmpty(id)) break;
                         Registro.Info("YouTube: entrar ao vivo " + id);
                         YtFundo(async () => { await YouTube.EntrarAoVivo(id, YtFase); return "No ar no YouTube."; });
+                        break;
+                    }
+                case "ytPlanoB":       // (0.1.23) ⏸ para de mandar SEM encerrar a live; mostra o servidor e a chave para o OBS
+                    {
+                        var id = Txt("id"); if (string.IsNullOrEmpty(id)) break;
+                        Registro.Info("YouTube: plano B pedido para a live " + id);
+                        YtFundo(async () =>
+                        {
+                            await YouTube.ManterSemSinal(id);          // se falhar, o Cast continua mandando (nada é parado)
+                            var (servidor, chave) = await YouTube.ChaveParaPlanoB();
+                            Na(() =>
+                            {
+                                ytPlanoB = id;
+                                if (saida.AoVivo) Aviso(saida.Transmitir(false));
+                                Enviar(new { tipo = "ytChave", servidor, chave });
+                                EnviarYt();
+                            });
+                            return "Plano B: o Cast parou de mandar e a live continua no ar. No OBS, use o servidor e a chave mostrados e clique em Iniciar transmissão.";
+                        });
+                        break;
+                    }
+                case "ytChave":        // (0.1.23) mostrar de novo o servidor e a chave do Cast
+                    YtFundo(async () => { var (servidor, chave) = await YouTube.ChaveParaPlanoB(); Na(() => Enviar(new { tipo = "ytChave", servidor, chave })); return null; });
+                    break;
+                case "ytEncerrar":     // (0.1.23) encerra a live no YouTube (fim do plano B, ou a qualquer hora)
+                    {
+                        var id = Txt("id"); if (string.IsNullOrEmpty(id)) break;
+                        Registro.Info("YouTube: encerrar a live " + id + " (botão)");
+                        YtFundo(async () =>
+                        {
+                            var ok = await YouTube.Encerrar(id);
+                            Na(() => { if (ytPlanoB == id) ytPlanoB = null; EnviarYt(); });
+                            return ok ? "Live encerrada no YouTube." : "A live não estava no ar no YouTube.";
+                        });
                         break;
                     }
                 case "abrirLink":      // (0.1.1) links do Sobre: só os da paróquia e o e-mail de contato

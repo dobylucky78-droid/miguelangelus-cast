@@ -61,8 +61,25 @@ namespace MiguelAngelusCast.Motor
             if (rx == null && DateTime.Now >= proxBusca)
             {
                 proxBusca = DateTime.Now.AddSeconds(2);
-                var f = Ndi.Fontes().FirstOrDefault(x => x.nome == nome);
-                if (f.nome != null) { rx = new Ndi.Receptor(f.origem, "MiguelAngelus Cast"); Estado = "conectando"; Registro.Info("NDI: recebendo " + nome); }
+                var fontes = Ndi.Fontes();
+                var f = fontes.FirstOrDefault(x => x.nome == nome);
+                // (0.1.23) as cenas vão pela nuvem com o nome do computador que as criou ("SJO_SACRISTIA (MiguelAngelus
+                // Letras)"); em outro computador as letras e o telão saem com outro nome e a cena nunca achava. Sem o nome
+                // exato, vale a mesma saída do MiguelAngelus em qualquer computador da rede, de preferência neste.
+                if (f.nome == null)
+                {
+                    var suf = System.Text.RegularExpressions.Regex.Match(nome, @"\(MiguelAngelus (Letras|Tel[aã]o)\)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    if (suf.Success)
+                    {
+                        bool mesma(string n) => n != null && System.Text.RegularExpressions.Regex.IsMatch(n,
+                            @"\(MiguelAngelus " + (suf.Groups[1].Value.StartsWith("L", StringComparison.OrdinalIgnoreCase) ? "Letras" : "Tel[aã]o") + @"\)$",
+                            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                        var cand = fontes.Where(x => mesma(x.nome)).ToList();
+                        f = cand.FirstOrDefault(x => x.nome.StartsWith(Environment.MachineName + " ", StringComparison.OrdinalIgnoreCase));
+                        if (f.nome == null) f = cand.FirstOrDefault();
+                    }
+                }
+                if (f.nome != null) { rx = new Ndi.Receptor(f.origem, "MiguelAngelus Cast"); Estado = "conectando"; Registro.Info("NDI: recebendo " + f.nome + (f.nome == nome ? "" : " (a cena pedia " + nome + ")")); }
                 else Estado = Ndi.Erro ?? "procurando";
             }
             if (rx != null && rx.Pegar(img, ref ultimo)) { Seq++; Estado = telao && img.L == 320 && img.A == 180 ? TelaoFechado : "ok"; }

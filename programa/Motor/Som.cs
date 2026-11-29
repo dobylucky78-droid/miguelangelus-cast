@@ -122,7 +122,7 @@ namespace MiguelAngelusCast.Motor
         // ---------- ligar a entrada escolhida ----------
         public void Aplicar()
         {
-            Parar();
+            Parar(); medirTaxa = true;
             var id = Cfg.Dispositivo ?? "";
             if (id == "") { Estado = "sem som"; NomeAtual = ""; return; }
             NomeAtual = id.StartsWith("asio:") ? id.Substring(5) : "";
@@ -137,6 +137,7 @@ namespace MiguelAngelusCast.Motor
                     var cap = id.StartsWith("loop:") ? new WasapiLoopbackCapture(dev) : new WasapiCapture(dev, true, 20);
                     CanaisDispositivo = cap.WaveFormat.Channels;
                     PrepararConversao(cap.WaveFormat.SampleRate);
+                    medirTaxa = !id.StartsWith("loop:");
                     var fmt = cap.WaveFormat;
                     cap.DataAvailable += (s, e) => Receber(e.Buffer, e.BytesRecorded, fmt);
                     cap.RecordingStopped += (s, e) => { if (e.Exception != null) { Estado = "a entrada parou: " + e.Exception.Message; Registro.Erro("entrada de som", e.Exception); } };
@@ -187,16 +188,51 @@ namespace MiguelAngelusCast.Motor
             asio.Play();
         }
 
+        // (0.1.23) Missa de 29/11/2026: voz mais grave, mais lenta e com "fraturas". É o que acontece quando a entrada manda
+        // 48 000 amostras por segundo mas diz (ou o driver aceitou) 44 100: o Cast "converte" 44,1→48 e cada segundo vira
+        // 1,09 s (mais lento e ~1,5 semitom mais grave); o excesso enche o anel e é jogado fora de tempos em tempos (as fraturas).
+        // Como o OBS faz (só estudado): converte cada fonte para a taxa da saída e acompanha o relógio de cada uma, corrigindo
+        // a deriva aos pouquinhos. Aqui: (1) mede a taxa que a entrada manda DE VERDADE e corrige a conversão se ela não for a
+        // que o driver diz; (2) a conversão está sempre ligada e acompanha o anel, acelerando ou freando até 0,5% (inaudível)
+        // para o relógio da placa e o do computador andarem juntos — sem jogar som fora nem completar com silêncio.
+        int taxaDeclarada; long quadrosMedidos; System.Diagnostics.Stopwatch relMedida; double corrDeriva;
+        public int TaxaMedida { get; private set; }   // 0 = ainda medindo
         void PrepararConversao(int taxa)
         {
-            taxaEntrada = taxa; conv = null;
-            if (taxa != Taxa)
-            {
-                conv = new NAudio.Dsp.WdlResampler();
-                conv.SetMode(true, 2, false); conv.SetFilterParms(); conv.SetFeedMode(true); conv.SetRates(taxa, Taxa);
-            }
+            taxaEntrada = taxaDeclarada = taxa; TaxaMedida = 0; quadrosMedidos = 0; relMedida = null; corrDeriva = 0;
+            CriarConversor();
             lock (trava) { ini = qtd = 0; enchendo = true; }
             Nivel2.Zerar(); atraso.Zerar();
+        }
+        void CriarConversor()
+        {
+            conv = new NAudio.Dsp.WdlResampler();
+            conv.SetMode(true, 0, true, 64, 32); conv.SetFilterParms(); conv.SetFeedMode(true); conv.SetRates(taxaEntrada, Taxa);
+        }
+
+        static readonly int[] taxasPadrao = { 32000, 44100, 48000, 88200, 96000 };
+        bool medirTaxa = true; int suspeita, suspeita0;   // "som do computador" (loopback) só manda quando algo toca: não dá para medir
+        void MedirTaxa(int quadros)
+        {
+            if (!medirTaxa) return;
+            if (relMedida == null) { relMedida = System.Diagnostics.Stopwatch.StartNew(); quadrosMedidos = 0; return; }   // o 1º bloco só liga o relógio
+            quadrosMedidos += quadros;
+            double s = relMedida.Elapsed.TotalSeconds;
+            if (s < 10) return;
+            double medida = quadrosMedidos / s;
+            int perto = taxasPadrao.OrderBy(t => Math.Abs(t - medida)).First();
+            bool errada = Math.Abs(medida / taxaEntrada - 1) > 0.03 && Math.Abs(medida / perto - 1) < 0.02;
+            suspeita = errada && perto == suspeita0 ? suspeita + 1 : errada ? 1 : 0; suspeita0 = errada ? perto : 0;
+            if (errada && suspeita >= 2)   // duas medições seguidas (20 s) dizendo a mesma coisa
+            {
+                suspeita = 0;
+                Registro.Info($"som: a entrada diz {taxaDeclarada} Hz mas está mandando {medida:0} Hz — o Cast passou a converter de {perto} Hz (senão o som sai lento/grave ou rápido/agudo)");
+                taxaEntrada = perto; CriarConversor(); corrDeriva = 0;
+                lock (trava) { ini = qtd = 0; enchendo = true; }
+            }
+            else if (TaxaMedida == 0 && !errada) Registro.Info($"som: a entrada manda {medida:0} Hz (o driver diz {taxaDeclarada} Hz)");
+            TaxaMedida = (int)Math.Round(medida);
+            relMedida.Restart(); quadrosMedidos = 0;
         }
 
         // WASAPI: bytes no formato do Windows -> float
@@ -234,8 +270,18 @@ namespace MiguelAngelusCast.Motor
             lock (travaBruta) { if (pBruto > picoBruto) picoBruto = pBruto; somaBruta += sBruta; nBruta += quadros; }
             ContarEstouro(noTeto, quadros);
 
+            MedirTaxa(quadros);
             if (conv != null)
             {
+                // deriva: o anel deve ficar perto de 120 ms; mais cheio = a entrada corre na frente → "finge" que ela é um pouco
+                // mais rápida (sai menos); mais vazio → o contrário. Até ±0,5%, devagar (sem mudar o tom de forma perceptível).
+                if (!enchendo)
+                {
+                    double ms = qtd / 2 * 1000.0 / Taxa;
+                    double alvo = Math.Clamp((ms - 120) / 1000.0 * 0.05, -0.005, 0.005);
+                    corrDeriva += (alvo - corrDeriva) * 0.05;
+                }
+                conv.SetRates(taxaEntrada * (1 + corrDeriva), Taxa);
                 int pedir = conv.ResamplePrepare(quadros, 2, out var inbuf, out int off);
                 Array.Copy(st, 0, inbuf, off, Math.Min(pedir, quadros) * 2);
                 int max = quadros * Taxa / taxaEntrada + 64;
