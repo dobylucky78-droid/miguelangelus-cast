@@ -20,6 +20,7 @@ namespace MiguelAngelusCast
         readonly Mesa mesa = new Mesa();
         readonly Transmissor saida = new Transmissor();
         readonly Som som = new Som();
+        Fone fone;   // (0.1.26, backlog 20.1) 🎧 ouvir a transmissão neste computador
         readonly MesaUi mesaSom = new MesaUi(); AuxLive auxLive; SnapshotsMesa snapMesa;
         volatile bool somCfgPendente;
         readonly Timer relogioSom = new Timer { Interval = 100 };
@@ -49,7 +50,7 @@ namespace MiguelAngelusCast
             {
                 if ((saida.AoVivo || saida.Gravando) && MessageBox.Show(this, (saida.AoVivo ? "A transmissão está no ar" : "A gravação está ligada") + ".\n\nEncerrar e fechar o Cast?", "MiguelAngelus Cast", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 { e.Cancel = true; return; }
-                Controle.Parar(); Celular.Parar(); relogio.Stop(); relogioSom.Stop(); relogioRastreio.Stop(); joystick?.Dispose(); try { rastreio?.Dispose(); } catch { } saida.Dispose(); auxLive?.Dispose(); snapMesa?.Dispose(); som.Dispose(); mesaSom.Dispose(); mesa.Dispose();
+                Controle.Parar(); Celular.Parar(); relogio.Stop(); relogioSom.Stop(); relogioRastreio.Stop(); joystick?.Dispose(); try { rastreio?.Dispose(); } catch { } saida.Dispose(); auxLive?.Dispose(); snapMesa?.Dispose(); try { fone?.Dispose(); } catch { } som.Dispose(); mesaSom.Dispose(); mesa.Dispose();
                 // (0.1.12) leva para a nuvem o que mudou nesta sessão (até 8 s; sem internet, vai na próxima vez)
                 if (Nuvem.Ligada) try { System.Threading.Tasks.Task.Run(() => Nuvem.Sincronizar(false)).Wait(8000); } catch { }
                 Registro.Info("fechou");
@@ -106,6 +107,7 @@ namespace MiguelAngelusCast
                 saida.Configurar(mesa.Cfg.Largura, mesa.Cfg.Altura, mesa.Cfg.Qps);
                 mesa.QuadroDeSaida += saida.Receber;
                 saida.Som = som; som.Aplicar();
+                fone = new Fone(som); Celular.Som = som;
                 mesaSom.Mudou += () => { if (somCfgPendente) return; somCfgPendente = true; Na(() => { somCfgPendente = false; EnviarSomCfg(false); }); };
                 mesaSom.Conectar(som.Cfg.MesaIp);
                 auxLive = new AuxLive(som, mesaSom, AuxSugerida);
@@ -118,7 +120,7 @@ namespace MiguelAngelusCast
                         niv = som.Cfg.Nivelar, nivGanho = Math.Round(som.Nivel2.GanhoDb, 1), lufs = Math.Round(som.Nivel2.LufsSaida, 1), lim = Math.Round(som.Nivel2.ReducaoLimitadorDb, 1), atraso = som.Cfg.AtrasoMs, abaixado = som.Abaixado, cenaSom = som.SomDaCena, cenaMuda = som.CenaMuda,
                         auxLive = auxLive?.Situacao ?? "", auxLiveAcao = auxLive?.UltimaAcao ?? "", auxLiveModo = som.Cfg.AuxLiveModo, auxLiveTravado = auxLive?.Travado ?? false,
                         acab = som.Cfg.Acabamento, acabG = Math.Round(som.Acab.EqGraveDb, 1), acabE = Math.Round(som.Acab.EqEmboladoDb, 1), acabA = Math.Round(som.Acab.EqAgudoDb, 1), acabComp = Math.Round(som.Acab.ReducaoCompDb, 1),
-                        mistura = auxLive?.Mistura.Situacao ?? "", misturaAcao = auxLive?.Mistura.UltimaAcao ?? "", misturaModo = som.Cfg.AuxMisturaModo, avisoSnap = snapMesa?.Aviso, auxAlimenta = auxLive?.AlimentaOutras, auxBloqueio = auxLive?.Bloqueio });
+                        mistura = auxLive?.Mistura.Situacao ?? "", misturaAcao = auxLive?.Mistura.UltimaAcao ?? "", misturaModo = som.Cfg.AuxMisturaModo, avisoSnap = snapMesa?.Aviso, auxAlimenta = auxLive?.AlimentaOutras, auxBloqueio = auxLive?.Bloqueio, fone = fone?.Ligado ?? false });
                 };
                 relogioSom.Start();
                 saida.Mudou += () => Na(() => Enviar(saida.Estado()));
@@ -479,7 +481,7 @@ namespace MiguelAngelusCast
         void EnviarCelular() => Enviar(new
         {
             tipo = "celular", ligado = Celular.Ligado, porta = Celular.Porta, codigo = Celular.Codigo, erro = Celular.Erro,
-            enderecos = Celular.Enderecos(),
+            enderecos = Celular.Enderecos(), ouvindo = Celular.Ouvindo,
             aparelhos = Celular.Aparelhos().Select(a => new { id = a.Token, nome = a.Nome, desde = a.Desde, visto = a.Visto }).ToList()
         });
 
@@ -564,7 +566,7 @@ namespace MiguelAngelusCast
             destinos = saida.Cfg.Destinos.Select(x => new { id = x.Id, nome = x.Nome, tipo = x.Tipo, servidor = x.Servidor, ligado = x.Ligado, chave = Cofre.Mascara("chave:" + x.Id) })
         });
 
-        System.Collections.Generic.List<DispositivoSom> dispositivosSom;
+        System.Collections.Generic.List<DispositivoSom> dispositivosSom, saidasFone;
         void EnviarSomCfg(bool relistar)
         {
             if (relistar || dispositivosSom == null) dispositivosSom = Som.Dispositivos();
@@ -574,6 +576,7 @@ namespace MiguelAngelusCast
                 dispositivo = som.Cfg.Dispositivo, canais = som.Cfg.Canais, ganho = som.Cfg.GanhoDb, perfil = som.Cfg.Perfil,
                 nivelar = som.Cfg.Nivelar, alvo = som.Cfg.AlvoLufs, acabamento = som.Cfg.Acabamento, acabGraves = som.Cfg.AcabGraves, acabEq = som.Cfg.AcabEq, acabComp = som.Cfg.AcabComp, atraso = som.Cfg.AtrasoMs,
                 abaixar = som.Cfg.AbaixarComVideo, abaixarDb = som.Cfg.AbaixarDb, volumeVideo = som.Cfg.VolumeVideoDb,
+                foneLigado = fone?.Ligado ?? false, foneSaida = som.Cfg.FoneSaida, foneVolume = som.Cfg.FoneVolumeDb, foneEstado = fone?.Estado ?? "", foneSaidas = (relistar || saidasFone == null) ? (saidasFone = Fone.Saidas()) : saidasFone,
                 canaisEntrada = som.CanaisDispositivo,
                 rotulos = Enumerable.Range(1, 64).Select(n => Perfis.Rotulo(som.Cfg.Perfil, n + DeslocSom(), mesaSom)),
                 auxLiveModo = som.Cfg.AuxLiveModo, auxLive = som.Cfg.AuxLive, auxLiveSugerida = AuxSugerida(), auxLiveAlvo = som.Cfg.AuxLiveAlvoDb, auxLiveLimite = som.Cfg.AuxLiveLimiteDb,
@@ -1616,6 +1619,18 @@ namespace MiguelAngelusCast
                         EnviarSomCfg(false);
                         break;
                     }
+                // (0.1.26, backlog 20.1) 🎧 ouvir a transmissão neste computador (ligar não fica guardado)
+                case "fone":
+                    {
+                        if (Txt("saida") != null) som.Cfg.FoneSaida = Txt("saida");
+                        if (m.TryGetProperty("volume", out var fvo) && fvo.ValueKind == JsonValueKind.Number) som.Cfg.FoneVolumeDb = Math.Clamp(fvo.GetDouble(), -40, 6);
+                        som.Salvar();
+                        bool querLigado = m.TryGetProperty("ligado", out var fli) ? fli.ValueKind == JsonValueKind.True : fone.Ligado;
+                        if (Sim("soVolume") && fone.Ligado == querLigado) fone.Volume(som.Cfg.FoneVolumeDb);
+                        else { var erroFone = fone.Ligar(querLigado, som.Cfg.FoneSaida, som.Cfg.FoneVolumeDb); if (erroFone != null) Aviso(erroFone); }
+                        EnviarSomCfg(false);
+                        break;
+                    }
                 case "snapDispensar": snapMesa?.Dispensar(); break;
                 case "snapUsarAtual": snapMesa?.UsarAtual(); EnviarSomCfg(false); break;
                 case "snapEsquecer": snapMesa?.Esquecer(Txt("chave")); EnviarSomCfg(false); break;
@@ -1708,7 +1723,22 @@ namespace MiguelAngelusCast
                         var mus = Txt("musica"); string musArq = null;
                         if (!string.IsNullOrWhiteSpace(mus) && mus.IndexOfAny(Path.GetInvalidFileNameChars()) < 0) { var mf = Path.Combine(Cortes.PastaMusicas(PastaMomentos), mus); if (File.Exists(mf)) musArq = mf; }
                         string Vinheta(string campo) { var v = Txt(campo); if (string.IsNullOrWhiteSpace(v) || v.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null; var vf = Path.Combine(Cortes.PastaVinhetas(PastaMomentos), v); return File.Exists(vf) ? vf : null; }
-                        Cortes.Gerar(f, ini, fim, CodPosMissa(), (saidaArq, erro) => Na(() => { EnviarCortesLista(); if (saidaArq != null) System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + saidaArq + "\""); }), () => Na(() => { Enviar(saida.Estado()); EnviarCortesLista(); }), musArq, Num("volume", 15), Vinheta("abertura"), Vinheta("encerramento"));
+                        // (0.1.26, backlog 19) pedaços tirados do meio, nomes na tela, brasão no canto, caber em 3 minutos
+                        var ext = new Cortes.Extras();
+                        if (m.TryGetProperty("tirar", out var gt) && gt.ValueKind == JsonValueKind.Array)
+                            foreach (var x in gt.EnumerateArray())
+                                if (x.ValueKind == JsonValueKind.Array && x.GetArrayLength() == 2 && x[0].ValueKind == JsonValueKind.Number && x[1].ValueKind == JsonValueKind.Number)
+                                    ext.Tirar.Add((x[0].GetDouble(), x[1].GetDouble()));
+                        if (m.TryGetProperty("nomes", out var gn) && gn.ValueKind == JsonValueKind.Array)
+                            foreach (var x in gn.EnumerateArray().Take(6))
+                            {
+                                string S(string k) => x.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : "";
+                                double tt = x.TryGetProperty("t", out var tv) && tv.ValueKind == JsonValueKind.Number ? tv.GetDouble() : -1;
+                                if (S("nome").Trim() != "" && tt >= 0) ext.Nomes.Add(new Cortes.NomeTela { Nome = S("nome").Trim()[..Math.Min(60, S("nome").Trim().Length)], Funcao = S("funcao").Trim()[..Math.Min(80, S("funcao").Trim().Length)], T = tt });
+                            }
+                        if (m.TryGetProperty("brasao", out var gb) && gb.ValueKind == JsonValueKind.True) ext.Brasao = Capa.Cfg.Marca1;
+                        ext.Caber3Min = m.TryGetProperty("caber", out var gc) && gc.ValueKind == JsonValueKind.True;
+                        Cortes.Gerar(f, ini, fim, CodPosMissa(), (saidaArq, erro) => Na(() => { EnviarCortesLista(); if (saidaArq != null) System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + saidaArq + "\""); }), () => Na(() => { Enviar(saida.Estado()); EnviarCortesLista(); }), musArq, Num("volume", 15), Vinheta("abertura"), Vinheta("encerramento"), ext);
                         break;
                     }
                 case "cortesModelo":

@@ -302,14 +302,25 @@ namespace MiguelAngelusCast.Motor
         }
 
         // ---------- gerar o corte com legenda ----------
-        public static void Gerar(string video, double ini, double fim, string cod, Action<string, string> pronto, Action mudou, string musica = null, int volumePct = 15, string abertura = null, string encerramento = null)
+        // (0.1.26, backlog 19) o que mais vai no corte: trechos tirados do meio (emendados com fade), nome de quem fala,
+        // brasão no canto e "caber em 3 minutos" (limite do Reels)
+        public sealed class NomeTela { public string Nome, Funcao; public double T; }
+        public sealed class Extras
+        {
+            public List<(double A, double B)> Tirar = new();
+            public List<NomeTela> Nomes = new();
+            public string Brasao;          // arquivo do brasão (null = sem)
+            public bool Caber3Min;
+        }
+
+        public static void Gerar(string video, double ini, double fim, string cod, Action<string, string> pronto, Action mudou, string musica = null, int volumePct = 15, string abertura = null, string encerramento = null, Extras ex = null)
         {
             if (Rodando) { pronto?.Invoke(null, "espere terminar o que está rodando (" + Estado + ")"); return; }
             cts = new CancellationTokenSource(); var ct = cts.Token;
             tarefa = Task.Run(() =>
             {
                 string saida = null, erro = null;
-                try { saida = FazerCorte(video, ini, fim, cod, ct, mudou, musica, volumePct, abertura, encerramento); }
+                try { saida = FazerCorte(video, ini, fim, cod, ct, mudou, musica, volumePct, abertura, encerramento, ex ?? new Extras()); }
                 catch (OperationCanceledException) { erro = "interrompido"; }
                 catch (Exception e) { erro = e.Message; Registro.Erro("gerar corte", e); }
                 Estado = erro == null ? "✔ corte pronto: " + Path.GetFileName(saida) : "não deu para gerar o corte: " + erro;
@@ -320,7 +331,27 @@ namespace MiguelAngelusCast.Motor
         static string Tempo(double s) { var t = TimeSpan.FromSeconds(Math.Max(0, s)); return $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}.{t.Milliseconds / 10:00}"; }
         static string MinSeg(double s) => $"{(int)(s / 60)}m{(int)(s % 60):00}";
 
-        static string FazerCorte(string video, double ini, double fim, string cod, CancellationToken ct, Action mudou, string musica = null, int volumePct = 15, string abertura = null, string encerramento = null)
+        // pedaços que ficam (tempo relativo ao início do trecho): [0, fim−ini] menos o que foi tirado
+        public static List<(double A, double B)> Pedacos(double ini, double fim, IEnumerable<(double A, double B)> tirar)
+        {
+            var ped = new List<(double A, double B)> { (0, fim - ini) };
+            foreach (var (a0, b0) in (tirar ?? Enumerable.Empty<(double, double)>()).OrderBy(x => x.Item1))
+            {
+                double a = Math.Max(0, a0 - ini), b = Math.Min(fim - ini, b0 - ini);
+                if (b - a < 0.2) continue;
+                var novo = new List<(double A, double B)>();
+                foreach (var p in ped)
+                {
+                    if (b <= p.A || a >= p.B) { novo.Add(p); continue; }
+                    if (a - p.A > 0.5) novo.Add((p.A, a));
+                    if (p.B - b > 0.5) novo.Add((b, p.B));
+                }
+                ped = novo;
+            }
+            return ped;
+        }
+
+        static string FazerCorte(string video, double ini, double fim, string cod, CancellationToken ct, Action mudou, string musica, int volumePct, string abertura, string encerramento, Extras ex)
         {
             if (fim - ini < 3) throw new Exception("trecho curto demais");
             var tr = Ler(video);
@@ -332,7 +363,18 @@ namespace MiguelAngelusCast.Motor
             var ass = new StringBuilder();
             ass.Append("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\n\n[V4+ Styles]\n");
             ass.Append("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n");
-            ass.Append("Style: Leg,Segoe UI,80,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,6,2,2,90,90,430,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n");
+            ass.Append("Style: Leg,Segoe UI,80,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,6,2,2,90,90,430,1\n");
+            // (0.1.26) faixa com o nome de quem fala (e a função embaixo), em cima à esquerda, com fade
+            ass.Append("Style: Nome,Segoe UI,50,&H00FFFFFF,&H00FFFFFF,&H00000000,&H9E1E3A8A,-1,0,0,0,100,100,0,0,3,14,0,7,60,60,230,1\n");
+            ass.Append("Style: Func,Segoe UI,36,&H00E6EEF5,&H00FFFFFF,&H00000000,&H9E1E3A8A,0,0,0,0,100,100,0,0,3,10,0,7,60,60,318,1\n");
+            ass.Append("\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n");
+            foreach (var nt in ex.Nomes.Where(x => !string.IsNullOrWhiteSpace(x.Nome) && x.T >= ini - 1 && x.T < fim))
+            {
+                double a = Math.Max(0, nt.T - ini), z = Math.Min(fim - ini, a + 5.5);
+                string limpo(string s) => (s ?? "").Replace("{", "(").Replace("}", ")").Replace("\n", " ").Trim();
+                ass.Append($"Dialogue: 1,{Tempo(a)},{Tempo(z)},Nome,,0,0,0,,{{\\fad(300,300)}}{limpo(nt.Nome)}\n");
+                if (!string.IsNullOrWhiteSpace(nt.Funcao)) ass.Append($"Dialogue: 1,{Tempo(a)},{Tempo(z)},Func,,0,0,0,,{{\\fad(300,300)}}{limpo(nt.Funcao)}\n");
+            }
             foreach (var f in (tr?.Falas ?? new List<Fala>()).Where(f => f.F > ini && f.I < fim))
             {
                 var pal = f.T.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -360,34 +402,73 @@ namespace MiguelAngelusCast.Motor
             try
             {
                 var fontes = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts").Replace("\\", "/").Replace(":", "\\\\:");
-                var d = fim - ini;
-                string fd(double x) => x.ToString("0.##", inv);
-                var vf = $"subtitles=leg.ass:fontsdir={fontes},fade=t=in:st=0:d=0.3,fade=t=out:st={fd(d - 0.4)}:d=0.4";
-                // (0.1.15) volume da voz no padrão das redes (~ -16 LUFS): mede o trecho e sobe por igual, com limitador (som da igreja costuma vir baixo)
-                double ganho = Math.Clamp(-16 - MedirLufs(video, ini, fim), -10, 30);
-                var afVoz = $"volume={fd(ganho)}dB,alimiter=limit=0.89:level=false,afade=t=in:st=0:d=0.3,afade=t=out:st={fd(d - 0.4)}:d=0.4";
+                string fd(double x) => x.ToString("0.###", inv);
+                // (0.1.26) pedaços que ficam; entre eles, um fade curto (vídeo e som)
+                const double X = 0.35;
+                var ped = Pedacos(ini, fim, ex.Tirar);
+                if (ped.Count == 0) throw new Exception("não sobrou nada do trecho depois de tirar os pedaços");
+                double d = ped.Sum(p => p.B - p.A) - X * (ped.Count - 1);
                 // (0.1.15) vinhetas de abertura/encerramento (qualquer vídeo da pasta Vinhetas; horizontal entra inteiro sobre fundo desfocado)
                 bool temMus = !string.IsNullOrEmpty(musica) && File.Exists(musica);
                 double A = abertura != null && File.Exists(abertura) ? Math.Min(15, Duracao(abertura)) : 0;
                 double E = encerramento != null && File.Exists(encerramento) ? Math.Min(15, Duracao(encerramento)) : 0;
+                // (0.1.26) Reels: até 3 minutos. Se passar e a pessoa pediu, acelera de leve (até 6%, a voz não muda de tom)
+                double vel = 1;
+                if (ex.Caber3Min && A + d + E > 179.5) vel = Math.Min(1.06, d / Math.Max(1, 179.5 - A - E));
+                if (vel > 1.001) d /= vel; else vel = 1;
                 double T = A + d + E;
+                if (T > 180) Registro.Info($"corte com {T:0} s: passa de 3 minutos (Reels)");
+                bool brasao = !string.IsNullOrEmpty(ex.Brasao) && File.Exists(ex.Brasao);
+                // (0.1.15) volume da voz no padrão das redes (~ -16 LUFS): mede o trecho e sobe por igual, com limitador (som da igreja costuma vir baixo)
+                double ganho = Math.Clamp(-16 - MedirLufs(video, ini, fim), -10, 30);
                 var ins = new StringBuilder($"-ss {ini.ToString("0.###", inv)} -to {fim.ToString("0.###", inv)} -i \"{video}\" ");
-                int n = 1, iMus = -1, iA = -1, iE = -1;
+                int n = 1, iMus = -1, iA = -1, iE = -1, iB = -1;
                 if (temMus) { ins.Append($"-stream_loop -1 -i \"{musica}\" "); iMus = n++; }
                 if (A > 0) { ins.Append($"-t {fd(A)} -i \"{abertura}\" "); iA = n++; }
                 if (E > 0) { ins.Append($"-t {fd(E)} -i \"{encerramento}\" "); iE = n++; }
-                const string norm = "fps=30,format=yuv420p,setsar=1";
+                if (brasao) { ins.Append($"-i \"{ex.Brasao}\" "); iB = n++; }
+                const string norm = "fps=30,format=yuv420p,setsar=1,settb=1/30";
                 string Fit(int i, string o) =>
                     $"[{i}:v]split=2[{o}f][{o}b];[{o}b]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,scale=270:480,gblur=sigma=12,scale=1080:1920,colorchannelmixer=rr=0.8:gg=0.8:bb=0.8[{o}bb];" +
                     $"[{o}f]scale=1080:1920:force_original_aspect_ratio=decrease[{o}ff];[{o}bb][{o}ff]overlay=(W-w)/2:(H-h)/2,{norm}[{o}];";
-                var fc = new StringBuilder($"[0:v]scale=1080:1920,{vf},{norm}[vc];");
+                // conteúdo: legenda e nomes (no tempo do trecho inteiro), brasão, depois os pedaços emendados e a velocidade
+                var fc = new StringBuilder($"[0:v]scale=1080:1920,subtitles=leg.ass:fontsdir={fontes},{norm}[vl];");
+                if (brasao) fc.Append($"[{iB}:v]scale=150:-1,format=rgba,colorchannelmixer=aa=0.85[lg];[vl][lg]overlay=W-w-36:150,{norm}[vm];");
+                else fc.Append("[vl]null[vm];");
+                if (ped.Count == 1) fc.Append($"[vm]trim={fd(ped[0].A)}:{fd(ped[0].B)},setpts=PTS-STARTPTS,{norm}[vj];");
+                else
+                {
+                    fc.Append($"[vm]split={ped.Count}" + string.Concat(ped.Select((_, k) => $"[vp{k}]")) + ";");
+                    for (int k = 0; k < ped.Count; k++) fc.Append($"[vp{k}]trim={fd(ped[k].A)}:{fd(ped[k].B)},setpts=PTS-STARTPTS,{norm}[vq{k}];");
+                    string ant = "vq0"; double off = ped[0].B - ped[0].A - X;
+                    for (int k = 1; k < ped.Count; k++)
+                    {
+                        string o = k == ped.Count - 1 ? "vj" : $"vx{k}";
+                        fc.Append($"[{ant}][vq{k}]xfade=transition=fade:duration={fd(X)}:offset={fd(off)}{(o == "vj" ? "," + norm : "")}[{o}];");
+                        ant = o; off += ped[k].B - ped[k].A - X;
+                    }
+                }
+                fc.Append($"[vj]{(vel > 1 ? $"setpts=PTS/{fd(vel)}," : "")}fade=t=in:st=0:d=0.3,fade=t=out:st={fd(d - 0.4)}:d=0.4,{norm}[vc];");
+                // voz: ganho e limitador, os mesmos pedaços com crossfade, a mesma velocidade
+                var afVoz = new StringBuilder($"[0:a]volume={fd(ganho)}dB,alimiter=limit=0.89:level=false,aformat=sample_rates=48000:channel_layouts=stereo");
+                if (ped.Count == 1) afVoz.Append($",atrim={fd(ped[0].A)}:{fd(ped[0].B)},asetpts=PTS-STARTPTS");
+                else
+                {
+                    afVoz.Append($",asplit={ped.Count}" + string.Concat(ped.Select((_, k) => $"[ap{k}]")) + ";");
+                    for (int k = 0; k < ped.Count; k++) afVoz.Append($"[ap{k}]atrim={fd(ped[k].A)}:{fd(ped[k].B)},asetpts=PTS-STARTPTS[aq{k}];");
+                    string ant = "aq0";
+                    for (int k = 1; k < ped.Count; k++) { string o = $"ax{k}"; afVoz.Append($"[{ant}][aq{k}]acrossfade=d={fd(X)}[{o}];"); ant = o; }
+                    afVoz.Append($"[{ant}]anull");
+                }
+                if (vel > 1) afVoz.Append($",atempo={fd(vel)}");
+                afVoz.Append($",afade=t=in:st=0:d=0.3,afade=t=out:st={fd(d - 0.4)}:d=0.4");
                 string partes = "";
                 if (iA >= 0) { fc.Append(Fit(iA, "va")); partes += "[va]"; }
                 partes += "[vc]";
                 if (iE >= 0) { fc.Append(Fit(iE, "ve")); partes += "[ve]"; }
                 fc.Append(iA >= 0 || iE >= 0 ? $"{partes}concat=n={(iA >= 0 ? 1 : 0) + 1 + (iE >= 0 ? 1 : 0)}:v=1:a=0[v];" : "[vc]null[v];");
                 // voz: entra depois da abertura e fica com silêncio até o fim
-                fc.Append($"[0:a]{afVoz},aformat=sample_rates=48000:channel_layouts=stereo");
+                fc.Append(afVoz);
                 if (A > 0) fc.Append($",adelay={(int)(A * 1000)}:all=1");
                 fc.Append($",apad=whole_dur={fd(T)},asetpts=N/SR/TB");
                 if (temMus)
@@ -398,7 +479,8 @@ namespace MiguelAngelusCast.Motor
                     string volExpr = A > 0 || E > 0 ? $"volume={vol.ToString("0.###", inv)}+{(alto - vol).ToString("0.###", inv)}*max({k1}\\,{k2}):eval=frame" : $"volume={vol.ToString("0.###", inv)}";
                     fc.Append(",asplit=2[voz][chave];");
                     fc.Append($"[{iMus}:a]loudnorm=I=-16:TP=-2,aformat=sample_rates=48000:channel_layouts=stereo,asetpts=N/SR/TB,{volExpr},afade=t=in:st=0:d={(A > 0 ? "0.3" : "1.5")},afade=t=out:st={fd(Math.Max(0, T - 2))}:d=2[mus];");
-                    fc.Append("[mus][chave]sidechaincompress=threshold=0.02:ratio=4:attack=30:release=600[musb];[voz][musb]amix=inputs=2:duration=first:normalize=0,asetpts=N/SR/TB[a]");
+                    // (0.1.26) abaixa mais na fala (era limiar 0,02 e razão 4): pedido de 01/12, vídeo do Pe. Laurindo
+                    fc.Append("[mus][chave]sidechaincompress=threshold=0.01:ratio=10:attack=20:release=700[musb];[voz][musb]amix=inputs=2:duration=first:normalize=0,asetpts=N/SR/TB[a]");
                 }
                 else fc.Append("[a]");   // (asetpts acima: com adelay/apad o FFmpeg às vezes marcava o início do som num tempo absurdo e o celular não tocava)
                 var args = $"-hide_banner -loglevel error -y {ins}-filter_complex \"{fc}\" -map [v] -map [a] -t {fd(T)} " +

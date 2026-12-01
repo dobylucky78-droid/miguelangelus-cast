@@ -39,7 +39,7 @@
   function lista() {
     const ap = C.aparelhos || [];
     if (!ap.length) return '<p class="dica" style="margin:8px 0 0">Nenhum celular pareado.</p>';
-    return '<div class="dica" style="margin:10px 0 4px">Celulares pareados</div>' + ap.map(a =>
+    return '<div class="dica" style="margin:10px 0 4px">Celulares pareados' + (C.ouvindo ? ` · 🎧 ${C.ouvindo} ouvindo a transmissão` : '') + '</div>' + ap.map(a =>
       `<div class="ck">📱 ${esc(a.nome)} <span class="dica">· visto ${esc(quando(a.visto))}</span><span class="r"><button class="peq" data-cel-tirar="${esc(a.id)}">Tirar</button></span></div>`).join('');
   }
 

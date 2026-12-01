@@ -50,6 +50,7 @@
   .acao { background: var(--ac) !important; color: #1b1503 !important; border: 0 !important; font-weight: 700; width: 100%; max-width: 320px; font-size: 17px; }
   .erro { color: #ff8a80; min-height: 1.3em; font-size: 14px; }
   .sutil { color: var(--sutil); font-size: 13px; }
+  #btOuvir { padding: 6px 10px; border-radius: 20px; font-size: 13px; font-weight: 700; } #btOuvir.on { background: var(--ok); border-color: var(--ok); color: #06210c; }
   .toast { position: fixed; left: 50%; bottom: 230px; transform: translateX(-50%); background: #333e; color: #fff; padding: 9px 16px; border-radius: 20px; font-size: 14px; z-index: 20; pointer-events: none; transition: opacity .3s; max-width: 90%; text-align: center; }
   @media (min-width: 700px) { main, .nav { max-width: 640px; width: 100%; margin: 0 auto; } }
 </style>
@@ -73,6 +74,7 @@
   <span id="pt" class="pt"></span>
   <img src="/icone.svg" alt="" style="width:30px;height:30px;border-radius:7px">
   <span class="nome"><b>Miguel</b>Angelus Cast</span>
+  <button id="btOuvir" title="Ouvir aqui o som da transmissão (use fone na igreja)">🎧</button>
   <span id="seloGrav" class="selo grav" hidden>⏺ REC</span>
   <span id="seloVivo" class="selo">fora do ar</span>
 </div>
@@ -185,6 +187,49 @@ async function parear() {
   finally { $('#parOk').disabled = false; }
 }
 
+// (0.1.26, backlog 20.2) 🎧 ouvir o som da transmissão aqui: PCM 16 bits mono 24 kHz pelo próprio Cast, tocado pelo
+// Web Audio com um colchão de ~0,2 s (se atrasar mais de 0,7 s, pula para o "agora" e não acumula atraso)
+const Ouvir = { on: false, ctx: null, ganho: null, prox: 0, leitor: null, sobra: null, tent: 0 };
+async function ouvir(ligar) {
+  Ouvir.on = ligar; $('#btOuvir').classList.toggle('on', ligar); $('#btOuvir').textContent = ligar ? '🎧 ouvindo' : '🎧';
+  if (!ligar) { try { Ouvir.leitor && Ouvir.leitor.cancel(); } catch (_) {} Ouvir.leitor = null; try { Ouvir.ctx && Ouvir.ctx.suspend(); } catch (_) {} return; }
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}   // iPhone: toca mesmo com a chave do silencioso
+  if (!Ouvir.ctx) { const AC = window.AudioContext || window.webkitAudioContext; Ouvir.ctx = new AC(); Ouvir.ganho = Ouvir.ctx.createGain(); Ouvir.ganho.connect(Ouvir.ctx.destination); }
+  try { await Ouvir.ctx.resume(); } catch (_) {}
+  toast('🎧 Ouvindo a transmissão — use fone perto do som da igreja');
+  conectarSom();
+}
+async function conectarSom() {
+  if (!Ouvir.on || Ouvir.leitor) return;
+  try {
+    const r = await fetch('/api/som?t=' + encodeURIComponent(token), { cache: 'no-store' });
+    if (r.status === 401) { ouvir(false); esquecer(); return mostrarPareamento('Este celular foi tirado no Cast. Pareie de novo.'); }
+    if (r.status === 429) { ouvir(false); return toast('Já tem 4 celulares ouvindo'); }
+    if (!r.ok || !r.body) throw new Error('sem som');
+    Ouvir.leitor = r.body.getReader(); Ouvir.sobra = null; Ouvir.prox = 0; Ouvir.tent = 0;
+    for (;;) {
+      const { value, done } = await Ouvir.leitor.read();
+      if (done || !Ouvir.on) break;
+      tocarPedaco(value);
+    }
+  } catch (_) {}
+  Ouvir.leitor = null;
+  if (Ouvir.on) setTimeout(conectarSom, Math.min(5000, 800 * ++Ouvir.tent));   // caiu: tenta de novo
+}
+function tocarPedaco(u8) {
+  let b = u8;
+  if (Ouvir.sobra) { b = new Uint8Array(Ouvir.sobra.length + u8.length); b.set(Ouvir.sobra); b.set(u8, Ouvir.sobra.length); Ouvir.sobra = null; }
+  const n = b.length >> 1; if (b.length & 1) Ouvir.sobra = b.slice(b.length - 1);
+  if (!n) return;
+  const ctx = Ouvir.ctx, buf = ctx.createBuffer(1, n, 24000), d = buf.getChannelData(0);
+  const dv = new DataView(b.buffer, b.byteOffset, n * 2);
+  for (let i = 0; i < n; i++) d[i] = dv.getInt16(i * 2, true) / 32768;
+  const agora = ctx.currentTime;
+  if (Ouvir.prox < agora + 0.05 || Ouvir.prox > agora + 0.7) Ouvir.prox = agora + 0.2;
+  const src = ctx.createBufferSource(); src.buffer = buf; src.connect(Ouvir.ganho); src.start(Ouvir.prox);
+  Ouvir.prox += buf.duration;
+}
+$('#btOuvir').addEventListener('click', () => { vibrar(); ouvir(!Ouvir.on); });
 // tela acesa (só com HTTPS ou navegador que deixa; sem isso, a tela apaga como de costume)
 async function manterAcesa() { try { if ('wakeLock' in navigator && document.visibilityState === 'visible') await navigator.wakeLock.request('screen'); } catch (_) {} }
 

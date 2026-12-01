@@ -22,7 +22,7 @@ function ctRenderLista(m) {
   CT.videos = m.videos || [];
   $('#ctVideos').innerHTML = CT.videos.map(v => `<button class="ct-item ${v.arquivo === CT.arquivo ? 'sel' : ''}" data-arq="${esc(v.arquivo)}">
       <b>${esc(v.nome)}</b><span class="dica">${esc(v.quando)} · ${v.transcrito ? `${v.candidatos} sugest${v.candidatos === 1 ? 'ão' : 'ões'}` : 'sem transcrição ainda'}</span></button>`).join('')
-    || '<p class="dica">Nenhuma homilia em pé ainda. Elas aparecem aqui depois da Missa (homilia gravada pelo Cast) ou pelo botão "📱 Versão em pé de um vídeo…" em Ajustes › Transmissão.</p>';
+    || '<p class="dica">Nenhuma homilia em pé ainda. Elas aparecem aqui depois da Missa (homilia gravada pelo Cast) ou pelo "➕ Trazer vídeo do computador…" acima.</p>';
   CT.cortes = m.cortes || []; CT.ytConectado = !!m.ytConectado; CT.ytEnviando = !!m.ytEnviando;
   $('#ctProntos').innerHTML = CT.cortes.map(c => `<div class="dica" style="display:flex;gap:6px;align-items:center;justify-content:space-between;margin:3px 0">
       <span>✂ ${esc(c.nome.replace(/\.mp4$/i, ''))}${c.yt ? ` · <a href="#" data-yt-abrir="${esc(c.nome)}" title="Abrir no YouTube Studio">▶ no YouTube (privado)</a>` : ''}</span>
@@ -71,7 +71,8 @@ function ctMarcar() {
   $('#ctIni').value = CT.ini != null ? ctTempo(CT.ini) : '';
   $('#ctFim').value = CT.fim != null ? ctTempo(CT.fim) : '';
   const d = CT.ini != null && CT.fim != null ? CT.fim - CT.ini : 0;
-  $('#ctDur').textContent = d > 0 ? `${Math.round(d)} s` + (d > 90 ? ' · longo para Reels (até 90 s fica melhor)' : '') : '';
+  $('#ctDur').textContent = d > 0 ? `${Math.round(d)} s` + (d > 90 ? ' · longo (até 90 s alcança mais gente; o Reels aceita até 3 min)' : '') : '';
+  if (typeof ctTotal === 'function') ctTotal();
   $$('#ctFalas .ct-fala').forEach(el => {
     const f = CT.falas[+el.dataset.i];
     el.classList.toggle('marcada', CT.ini != null && CT.fim != null && f.I >= CT.ini - 0.05 && f.F <= CT.fim + 0.05);
@@ -100,6 +101,7 @@ $('#ctCandidatos').addEventListener('click', e => {
 $('#ctFalas').addEventListener('click', e => {
   const el = e.target.closest('.ct-fala'); if (!el || e.target.isContentEditable) return;
   const f = CT.falas[+el.dataset.i];
+  if (e.altKey) { ctTirarAdd([[f.I, f.F]]); return; }      // (0.1.26) Alt+clique: tira a frase do corte
   if (e.shiftKey && CT.ini != null) CT.fim = Math.max(f.F, CT.ini + 1);
   else { CT.ini = f.I; if (CT.fim == null || CT.fim <= f.I) CT.fim = null; $('#ctVideo').currentTime = f.I; }
   ctMarcar();
@@ -124,13 +126,65 @@ $('#ctGerar').onclick = () => {
   if (!CT.arquivo) return alert('Escolha uma homilia à esquerda.');
   if (CT.ini == null || CT.fim == null || CT.fim - CT.ini < 3) return alert('Marque o início e o fim do trecho (clique e Shift+clique nas frases, ou escreva os tempos).');
   $('#ctAudio').pause();
-  enviar({ tipo: 'corteGerar', arquivo: CT.arquivo, ini: CT.ini, fim: CT.fim, musica: $('#ctMusica').value, volume: +$('#ctVolume').value, abertura: $('#ctAbertura').value, encerramento: $('#ctEncerramento').value });
+  const tirar = ctTirarLer();
+  if (tirar === null) return alert('Em "Tirar do meio", escreva início-fim separados por ponto e vírgula (ex.: 1:20,9-1:24,2; 2:05-2:07).');
+  const nomes = [];
+  for (const row of $$('.ct-trecho:has(.ctNm)')) {
+    const nome = row.querySelector('.ctNm').value.trim(); if (!nome) continue;
+    const t = ctSegDec(row.querySelector('.ctNt').value);
+    if (t == null) return alert(`Escreva em que tempo aparece o nome "${nome}" (ex.: 0:00 ou 1:02).`);
+    nomes.push({ nome, funcao: row.querySelector('.ctFn').value.trim(), t });
+  }
+  enviar({ tipo: 'corteGerar', arquivo: CT.arquivo, ini: CT.ini, fim: CT.fim, musica: $('#ctMusica').value, volume: +$('#ctVolume').value, abertura: $('#ctAbertura').value, encerramento: $('#ctEncerramento').value,
+    tirar, nomes, brasao: $('#ctBrasao').checked, caber: $('#ctCaber').checked });
+};
+
+// (0.1.26, backlog 19) "Tirar do meio": "1:20,9-1:24,2; 2:05-2:07" ⇄ [[80.9, 84.2], [125, 127]]
+const ctSegDec = t => { t = (t || '').trim().replace(',', '.'); if (!t) return null; const p = t.split(':').map(Number); return p.some(isNaN) ? null : p.reduce((a, v) => a * 60 + v, 0); };
+const ctTempoDec = s => { const m = Math.floor(s / 60), r = s - m * 60; return `${m}:${r < 10 ? '0' : ''}${r.toFixed(1).replace('.', ',')}`; };
+function ctTirarLer() {
+  const txt = $('#ctTirar').value.trim(); if (!txt) return [];
+  const out = [];
+  for (const parte of txt.split(';').map(x => x.trim()).filter(Boolean)) {
+    const [a, b] = parte.split('-').map(ctSegDec);
+    if (a == null || b == null || b <= a) return null;
+    out.push([a, b]);
+  }
+  return out.sort((x, y) => x[0] - y[0]);
+}
+function ctTirarAdd(lista) {
+  const atual = ctTirarLer() || [];
+  const todos = [...atual, ...lista].sort((x, y) => x[0] - y[0]);
+  $('#ctTirar').value = todos.map(([a, b]) => `${ctTempoDec(a)}-${ctTempoDec(b)}`).join('; ');
+  ctTotal();
+}
+// quanto fica o corte, já sem os pedaços (e as vinhetas não entram na conta: só o trecho)
+function ctTotal() {
+  const el = $('#ctTotal'); if (!el) return;
+  if (CT.ini == null || CT.fim == null) { el.textContent = ''; return; }
+  const tirar = ctTirarLer() || [];
+  const fora = tirar.reduce((s, [a, b]) => s + Math.max(0, Math.min(b, CT.fim) - Math.max(a, CT.ini)), 0);
+  const d = CT.fim - CT.ini - fora;
+  el.textContent = `trecho: ${ctTempo(d)}${fora > 0 ? ` (sem ${Math.round(fora)} s tirados)` : ''}` + (d > 175 ? ' · com as vinhetas deve passar de 3 min' : '');
+}
+$('#ctTirar').addEventListener('input', ctTotal);
+$('#ctPausas').onclick = () => {
+  if (CT.ini == null || CT.fim == null) return alert('Marque antes o início e o fim do trecho.');
+  if (!CT.falas.length) return alert('Este vídeo ainda não tem transcrição.');
+  const novas = [];
+  const fs = CT.falas.filter(f => f.F > CT.ini && f.I < CT.fim);
+  for (let k = 0; k + 1 < fs.length; k++) {
+    const gap = fs[k + 1].I - fs[k].F;
+    if (gap > 1.5) novas.push([+(fs[k].F + 0.25).toFixed(1), +(fs[k + 1].I - 0.25).toFixed(1)]);
+  }
+  if (!novas.length) return alert('Não achei pausas de mais de 1,5 s neste trecho.');
+  ctTirarAdd(novas);
 };
 $('#ctPasta').onclick = () => enviar({ tipo: 'cortesPasta' });
 $('#ctBaixar').onclick = () => { if (confirm('Baixar o modelo de fala (ggml-medium-q5_0.bin, ~540 MB, do Hugging Face)?\nÉ baixado uma vez; depois a transcrição funciona sem internet e nada sai do computador.')) enviar({ tipo: 'cortesModelo' }); };
 // (0.1.15) música de fundo: escolher, ouvir no volume do corte (toca junto com o vídeo, para sentir a mistura)
 const ctVol = () => { const v = +$('#ctVolume').value; $('#ctVolumeTxt').textContent = v + '%'; $('#ctAudio').volume = Math.min(1, v / 100); ctLs('ctVolume', String(v)); };
-$('#ctVolume').value = ctLs('ctVolume') || 15; ctVol();
+$('#ctVolume').value = ctLs('ctVolume') || 10; ctVol();     // (0.1.26) 10% (era 15%): pedido de 01/12
 $('#ctVolume').oninput = ctVol;
 $('#ctMusica').onchange = () => { ctLs('ctMusica', $('#ctMusica').value); const a = $('#ctAudio'); a.pause(); a.removeAttribute('src'); $('#ctOuvir').textContent = '♪ Ouvir'; };
 $('#ctOuvir').onclick = () => {

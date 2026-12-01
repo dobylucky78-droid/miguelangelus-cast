@@ -76,6 +76,10 @@ static void Falhou(string arq) { lock (falhou) { falhou.Add(arq); try { File.Wri
             var inv0 = CultureInfo.InvariantCulture;
             var corte = (ini > 0 ? $"-ss {ini.ToString("0.###", inv0)} " : "") + (fim > 0 ? $"-to {fim.ToString("0.###", inv0)} " : "");
             var nome = Path.GetFileNameWithoutExtension(arq);
+            // (0.1.26, backlog 19) vídeo de celular que JÁ está em pé: não procura rosto nem recorta; só ajusta para 1080×1920 30 q/s
+            // e, se for HDR (iPhone/Android gravam assim), converte as cores — senão sai acinzentado — e fica bem mais leve
+            var info = Sondar(arq);
+            if (info.EmPe) { FazerDireto(arq, cod, ct, mudou, corte, ini, fim, destinoPedido, atrasoMs, info); return; }
             Estado = $"versão em pé de \"{nome}\": procurando o rosto…"; mudou?.Invoke();
             Registro.Info("versão em pé: começando " + arq);
             // ---------- 1) onde está o rosto, 4 vezes por segundo ----------
@@ -154,28 +158,76 @@ static void Falhou(string arq) { lock (falhou) { falhou.Add(arq); try { File.Wri
             {
                 var nomeCmds = Path.GetFileName(cmds);
                 var args = $"-hide_banner -loglevel error -stats_period 2 -stats -y {corte}-i \"{arq}\" " +
-                           $"-vf \"setpts=PTS-STARTPTS,sendcmd=f={nomeCmds},crop=w={cw}:h={A}:x={x0}:y=0,scale=1080:1920:flags=lanczos,setsar=1,format=yuv420p\" " +
-                           $"-af {FiltroSom(atrasoMs)} {Transmissor.ArgsVideo(cod, 8000)} -r {qps} -shortest -c:a aac -b:a 160k -movflags +faststart \"{parcial}\"";
-                using var p = Abrir(args, false, Path.GetTempPath());
-                string linha;
-                while ((linha = p.StandardError.ReadLine()) != null)
-                {
-                    if (ct.IsCancellationRequested) { try { p.Kill(); } catch { } p.WaitForExit(3000); try { File.Delete(parcial); } catch { } ct.ThrowIfCancellationRequested(); }
-                    var m = System.Text.RegularExpressions.Regex.Match(linha, @"time=(\d+):(\d+):(\d+)");
-                    if (m.Success && dur > 0)
-                    {
-                        var t = int.Parse(m.Groups[1].Value) * 3600 + int.Parse(m.Groups[2].Value) * 60 + int.Parse(m.Groups[3].Value);
-                        Estado = $"versão em pé de \"{nome}\": gravando… {Math.Min(99, (int)(t * 100 / dur))}%"; mudou?.Invoke();
-                    }
-                    else if (!linha.StartsWith("frame=") && linha.Trim() != "") Registro.Info("ffmpeg (em pé): " + linha);
-                }
-                p.WaitForExit();
-                if (p.ExitCode != 0 || !File.Exists(parcial)) { try { File.Delete(parcial); } catch { } throw new Exception("o FFmpeg não conseguiu gravar (detalhes no registro)"); }
-                File.Move(parcial, destino, true);
+                           $"-vf \"setpts=PTS-STARTPTS,sendcmd=f={nomeCmds},crop=w={cw}:h={A}:x={x0}:y=0,scale=1080:1920:flags=lanczos{(info.Hdr ? "," + Tonemap : "")},setsar=1,format=yuv420p\" " +
+                           $"-af {FiltroSom(atrasoMs)} {Transmissor.ArgsVideo(cod, 8000)} -r {qps} -shortest -c:a aac -b:a 160k -movflags +faststart{(info.Hdr ? Bt709 : "")} \"{parcial}\"";
+                Gravar(args, parcial, destino, dur, $"versão em pé de \"{nome}\": gravando…", ct, mudou);
             }
             finally { try { File.Delete(cmds); } catch { } }
             Estado = $"✔ versão em pé pronta: {Path.GetFileName(destino)}";
             Registro.Info("versão em pé pronta: " + destino);
+        }
+
+        // (0.1.26) HDR (PQ/HLG, 10 bits) → SDR BT.709, depois de reduzir para 1080×1920 (bem mais rápido que em 4K)
+        const string Tonemap = "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p";
+        const string Bt709 = " -color_primaries bt709 -color_trc bt709 -colorspace bt709";
+
+        public sealed class InfoVideo { public int W, H; public bool EmPe, Hdr; public double Dur; }
+        // tamanho já girado (celular grava deitado com "rotation 90"), se é HDR e a duração
+        public static InfoVideo Sondar(string arq)
+        {
+            var r = new InfoVideo();
+            try
+            {
+                using var p = new Process { StartInfo = new ProcessStartInfo(Transmissor.Ffmpeg, $"-hide_banner -i \"{arq}\"") { UseShellExecute = false, RedirectStandardError = true, CreateNoWindow = true } };
+                p.Start(); var t = p.StandardError.ReadToEnd(); p.WaitForExit(5000);
+                var m = System.Text.RegularExpressions.Regex.Match(t, @"Video:.*?(\d{3,5})x(\d{3,5})");
+                if (m.Success) { r.W = int.Parse(m.Groups[1].Value); r.H = int.Parse(m.Groups[2].Value); }
+                var rot = System.Text.RegularExpressions.Regex.Match(t, @"rotat(?:e|ion)[^\d-]*(-?\d+)");
+                if (rot.Success && Math.Abs(int.Parse(rot.Groups[1].Value)) % 180 == 90) (r.W, r.H) = (r.H, r.W);
+                r.EmPe = r.W > 0 && r.H > r.W * 1.2;
+                r.Hdr = System.Text.RegularExpressions.Regex.IsMatch(t, @"smpte2084|arib-std-b67");
+                var d = System.Text.RegularExpressions.Regex.Match(t, @"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)");
+                if (d.Success) r.Dur = int.Parse(d.Groups[1].Value) * 3600 + int.Parse(d.Groups[2].Value) * 60 + double.Parse(d.Groups[3].Value, CultureInfo.InvariantCulture);
+            }
+            catch { }
+            return r;
+        }
+
+        // vídeo já em pé: ajusta e grava (sem rosto, sem recorte que anda)
+        static void FazerDireto(string arq, string cod, CancellationToken ct, Action mudou, string corte, double ini, double fim, string destinoPedido, int atrasoMs, InfoVideo info)
+        {
+            var nome = Path.GetFileNameWithoutExtension(arq);
+            Registro.Info($"versão em pé: \"{nome}\" já está em pé ({info.W}×{info.H}{(info.Hdr ? ", HDR" : "")}): só ajustar");
+            var destino = destinoPedido ?? Destino(arq);
+            var parcial = Path.Combine(Path.GetDirectoryName(destino), Path.GetFileNameWithoutExtension(destino) + ".parcial.mp4");
+            double dur = (fim > 0 ? fim : info.Dur) - Math.Max(0, ini);
+            var vf = "setpts=PTS-STARTPTS,scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920" + (info.Hdr ? "," + Tonemap : "") + ",setsar=1,format=yuv420p";
+            var args = $"-hide_banner -loglevel error -stats_period 2 -stats -y {corte}-i \"{arq}\" -vf \"{vf}\" -af {FiltroSom(atrasoMs)} " +
+                       $"{Transmissor.ArgsVideo(cod, 8000)} -r 30 -shortest -c:a aac -b:a 160k -movflags +faststart{(info.Hdr ? Bt709 : "")} \"{parcial}\"";
+            Gravar(args, parcial, destino, dur, $"\"{nome}\" já está em pé: ajustando{(info.Hdr ? " as cores (HDR) e" : "")} o tamanho…", ct, mudou);
+            Estado = $"✔ pronto: {Path.GetFileName(destino)} (aba ✂ Cortes)";
+            Registro.Info("versão em pé (direta) pronta: " + destino);
+        }
+
+        static void Gravar(string args, string parcial, string destino, double dur, string rotulo, CancellationToken ct, Action mudou)
+        {
+            Estado = rotulo; mudou?.Invoke();
+            using var p = Abrir(args, false, Path.GetTempPath());
+            string linha;
+            while ((linha = p.StandardError.ReadLine()) != null)
+            {
+                if (ct.IsCancellationRequested) { try { p.Kill(); } catch { } p.WaitForExit(3000); try { File.Delete(parcial); } catch { } ct.ThrowIfCancellationRequested(); }
+                var m = System.Text.RegularExpressions.Regex.Match(linha, @"time=(\d+):(\d+):(\d+)");
+                if (m.Success && dur > 0)
+                {
+                    var t = int.Parse(m.Groups[1].Value) * 3600 + int.Parse(m.Groups[2].Value) * 60 + int.Parse(m.Groups[3].Value);
+                    Estado = $"{rotulo} {Math.Min(99, (int)(t * 100 / dur))}%"; mudou?.Invoke();
+                }
+                else if (!linha.StartsWith("frame=") && linha.Trim() != "") Registro.Info("ffmpeg (em pé): " + linha);
+            }
+            p.WaitForExit();
+            if (p.ExitCode != 0 || !File.Exists(parcial)) { try { File.Delete(parcial); } catch { } throw new Exception("o FFmpeg não conseguiu gravar (detalhes no registro)"); }
+            File.Move(parcial, destino, true);
         }
 
         // (0.1.15) acerto do som de vídeos de fora (OBS/YouTube): + atrasa a voz (a imagem vem depois), − adianta

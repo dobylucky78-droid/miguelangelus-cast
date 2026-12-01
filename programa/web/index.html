@@ -279,6 +279,7 @@
         <button id="btnAuxTravar" class="peq" hidden title="Trava o volume automático da aux da live: o Cast para de mexer no fader da mesa até destravar">🔒 Travar</button>
         <span id="somCena" class="dica" title="O som que a cena do ar manda para a transmissão (✎ na cena › Som desta cena)"></span>
         <button id="btnMudo" class="peq" title="Corta o som da transmissão e da gravação">Mudo</button>
+        <button id="btnFone" class="peq" title="Ouvir neste computador o som que vai para a transmissão (fone, caixinha ou o acesso remoto). Use fone: com as caixas da igreja ligadas aqui, o som volta pelos microfones. Escolha a saída e o volume em Ajustes › Som.">🎧 Ouvir</button>
       </div>
       <div class="pn rtvivo" id="rtVivo" hidden>
         <b>Câmera que segue</b>
@@ -469,6 +470,20 @@
     <section data-tela="cortes" hidden>
       <div class="ctgrade">
         <div class="pn ct-lado">
+          <!-- (0.1.26, backlog 18/19) vídeo do computador direto aqui: deitado = recorta no padre; já em pé (celular) = só ajusta -->
+          <details id="ctTrazer" class="pn" style="padding:8px 10px;margin-bottom:10px">
+            <summary style="cursor:pointer;font-weight:600">➕ Trazer vídeo do computador…</summary>
+            <div class="dica" style="display:grid;gap:6px;margin-top:6px">
+              <span>Qualquer vídeo: a Missa baixada do YouTube Studio, um vídeo do OBS ou do celular. <b>Deitado</b>: o Cast faz a versão em pé seguindo o rosto do padre. <b>Já em pé</b> (celular): só ajusta o tamanho e as cores (HDR) e fica bem mais leve. Depois ele aparece abaixo, em "Homilias em pé", é transcrito e dá para cortar.</span>
+              <div class="linha" style="gap:6px;flex-wrap:wrap;align-items:center">
+                <label>trecho de <input id="ctTrzIni" placeholder="0:00:00" style="width:80px"></label>
+                <label>até <input id="ctTrzFim" placeholder="fim" style="width:80px"></label>
+                <label title="Vídeos de fora (OBS, YouTube) às vezes vêm com a voz adiantada em relação à boca. Positivo = atrasa a voz; negativo = adianta.">atraso do som <input id="ctTrzAtraso" type="number" step="50" value="0" style="width:70px"> ms</label>
+              </div>
+              <button id="ctTrzBtn" class="peq prim" style="justify-self:start">Escolher o vídeo…</button>
+              <span id="ctTrzEstado" style="color:var(--ac)"></span>
+            </div>
+          </details>
           <div class="rot">Homilias em pé <button id="ctPasta" class="peq" style="float:right">Abrir os cortes</button></div>
           <div id="ctVideos" class="ct-videos"></div>
           <div id="ctModelo" class="dica" hidden>
@@ -545,7 +560,26 @@
             <label class="dica" title="Vídeo curto depois da homilia">Encerramento <select id="ctEncerramento" style="width:auto;max-width:200px"><option value="">— nenhum —</option></select></label>
             <button id="ctVinhetasPasta" class="peq" title="Coloque aqui vídeos curtos (até 15 s). Vídeo deitado entra inteiro, reduzido, sobre o próprio vídeo desfocado">Pasta das vinhetas</button>
           </div>
-          <p class="dica">Clique numa frase para marcar o <b>início</b>; Shift+clique marca o <b>fim</b>. Dá para corrigir o texto das frases (duplo clique): a legenda usa o texto corrigido.</p>
+          <!-- (0.1.26, backlog 19) tirar pedaços do meio, nomes, brasão, limite do Reels -->
+          <div class="ct-trecho">
+            <label class="dica" title="Pedaços que saem do corte (ex.: alguém esqueceu a fala, uma pausa longa). Escreva início-fim, separados por ponto e vírgula. As partes que ficam são emendadas com um fade curto.">✂ Tirar do meio <input id="ctTirar" placeholder="1:20,9-1:24,2; 2:05-2:07" style="width:210px"></label>
+            <button id="ctPausas" class="peq" title="Preenche com as pausas de mais de 1,5 s dentro do trecho marcado (pela transcrição). Confira antes de gerar.">Sugerir pausas longas</button>          </div>
+          <div class="ct-trecho" id="ctNomes">
+            <label class="dica" title="Aparece em cima, à esquerda, por 5 segundos, no tempo indicado (o mesmo tempo da transcrição)">👤 Nome <input class="ctNm" placeholder="Pe. Laurindo" style="width:130px"></label>
+            <label class="dica">função <input class="ctFn" placeholder="Paróquia São José Operário" style="width:170px"></label>
+            <label class="dica">aos <input class="ctNt" placeholder="0:00" style="width:60px"></label>
+          </div>
+          <div class="ct-trecho">
+            <label class="dica">👤 Nome <input class="ctNm" placeholder="(segunda pessoa)" style="width:130px"></label>
+            <label class="dica">função <input class="ctFn" style="width:170px"></label>
+            <label class="dica">aos <input class="ctNt" placeholder="1:02" style="width:60px"></label>
+          </div>
+          <div class="ct-trecho">
+            <label class="dica" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="ctBrasao" style="width:auto;margin:0" checked> 🛡 Brasão da paróquia no canto</label>
+            <label class="dica" style="display:flex;align-items:center;gap:6px" title="O Reels aceita até 3 minutos. Se passar, o corte fica até 6% mais rápido (a voz não muda de tom); se nem assim couber, avisa."><input type="checkbox" id="ctCaber" style="width:auto;margin:0" checked> ⏱ Caber em 3 min (Reels)</label>
+            <span id="ctTotal" class="dica"></span>
+          </div>
+          <p class="dica">Clique numa frase para marcar o <b>início</b>; Shift+clique marca o <b>fim</b>; Alt+clique <b>tira a frase</b> do corte (vai para "Tirar do meio"). Dá para corrigir o texto das frases (duplo clique): a legenda usa o texto corrigido.</p>
         </div>
         <div class="pn ct-texto">
           <div class="rot">Sugestões de corte</div>
@@ -922,6 +956,12 @@
             <option value="6">+6 dB</option><option value="3">+3 dB</option><option value="0">normal</option><option value="-3">−3 dB</option><option value="-6">−6 dB</option><option value="-10">−10 dB</option>
           </select></label>
         </div>
+        <div class="linha" style="margin-top:12px">
+          <label style="display:flex;align-items:center;gap:8px;align-self:end;padding-bottom:10px"><input type="checkbox" id="smFone"> 🎧 Ouvir a transmissão neste computador</label>
+          <label class="c2" style="flex:0 1 320px">Tocar em<select id="smFoneSaida"></select></label>
+          <label class="c2" style="flex:0 1 260px">Volume <b id="smFoneVolTxt">−6 dB</b><input id="smFoneVol" type="range" min="-40" max="6" step="1" value="-6"></label>
+        </div>
+        <p class="dica">Toca aqui o mesmo som que vai para a live e a gravação (mesa, vídeos, mudo, nivelador). Fora do ar, toca o som da entrada já misturado, para conferir antes de começar. Pelo acesso remoto (AnyDesk, TeamViewer…), escolha a saída que ele repassa — normalmente a padrão — e você ouve em casa. <b>Use fone</b>: se as caixas da igreja estiverem ligadas neste computador, o som volta pelos microfones (eco/microfonia). Por segurança, desliga sozinho toda vez que o Cast fecha. <span id="smFoneEstado"></span></p>
         <p class="dica">Quando uma cena de vídeo com som entra no programa, o som do vídeo vai para a transmissão e o da mesa abaixa devagar (0,3 s); quando o vídeo termina ou a cena sai, volta (0,8 s). O vídeo começa do início toda vez que entra no ar e para no último quadro.</p>
         <p class="dica">As câmeras pela rede chegam alguns décimos de segundo depois do som. Para acertar: grave alguém batendo palmas na frente da câmera e veja se o som vem antes da imagem; aumente o atraso até a palma "bater" junto. Começo sugerido: 200 ms. Pode mudar ao vivo (dá só um leve corte de 10 ms).</p>
         <p class="dica">O nivelador sobe ou desce o volume devagar até o alvo e fica parado nas pausas. O limitador está sempre ligado: nada passa de −1 dB, então o som não estoura na transmissão. O medidor mostra o que vai para a transmissão.</p>

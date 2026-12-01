@@ -198,6 +198,7 @@ namespace MiguelAngelusCast.Motor
                         Responder(s, 200, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { ok = est != null, nome = ap.Nome, cast = est })));
                         return;
                     }
+                    if (caminho == "/api/som" && metodo == "GET") { MandarSom(cli, s, ap.Nome); return; }
                     if (caminho == "/api/cmd" && metodo == "POST")
                     {
                         string cmd = "";
@@ -214,6 +215,62 @@ namespace MiguelAngelusCast.Motor
                 catch (IOException) { }
                 catch (SocketException) { }
                 catch (Exception e) { Registro.Erro("celular", e); }
+            }
+        }
+
+        // ---------- (0.1.26, backlog 20.2) 🎧 ouvir a transmissão no celular ----------
+        // GET /api/som?t= → áudio sem fim: PCM 16 bits, mono, 24 kHz (~384 kbps no Wi-Fi), o mesmo som que vai para a live
+        // (fora do ar, a mesma mistura). A página toca pelo Web Audio com um colchão curto. Só celulares pareados; até 4.
+        public static Som Som;
+        static int ouvindo;
+        public static int Ouvindo => ouvindo;
+        static void MandarSom(TcpClient cli, Stream s, string nome)
+        {
+            if (Som == null) { Json(s, 503, new { ok = false }); return; }
+            if (Interlocked.Increment(ref ouvindo) > 4) { Interlocked.Decrement(ref ouvindo); Json(s, 429, new { ok = false, motivo = "já tem 4 celulares ouvindo" }); return; }
+            var fila = new System.Collections.Concurrent.BlockingCollection<byte[]>(new System.Collections.Concurrent.ConcurrentQueue<byte[]>());
+            float resto = 0; bool temResto = false;
+            Action<float[], int> receber = (a, n) =>
+            {
+                // 48 kHz estéreo → 24 kHz mono: média dos 2 lados e de 2 amostras seguidas (já corta o que passa de 12 kHz)
+                int quadros = n / 2; var saida = new byte[(quadros / 2 + 1) * 2]; int k = 0;
+                for (int i = 0; i < quadros; i++)
+                {
+                    float m = (a[i * 2] + a[i * 2 + 1]) * 0.5f;
+                    if (!temResto) { resto = m; temResto = true; continue; }
+                    float v = (resto + m) * 0.5f; temResto = false;
+                    if (v > 1f) v = 1f; else if (v < -1f) v = -1f;
+                    short x = (short)(v * 32767); saida[k++] = (byte)x; saida[k++] = (byte)(x >> 8);
+                }
+                if (fila.Count > 50) return;                 // o celular não está dando conta (Wi-Fi fraco): pula, sem acumular atraso
+                fila.Add(k == saida.Length ? saida : saida.AsSpan(0, k).ToArray());
+            };
+            Som.Saiu += receber; Som.Ouvinte(true);
+            Registro.Info("🎧 celular ouvindo: " + nome);
+            Mudou?.Invoke();
+            try
+            {
+                cli.NoDelay = true; cli.SendTimeout = 4000;
+                var h = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nX-Som: pcm16le;24000;1\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+                s.Write(Encoding.ASCII.GetBytes(h)); s.Flush();
+                var junto = new MemoryStream();
+                while (ouvinte != null)
+                {
+                    if (!fila.TryTake(out var b, 2000)) { if (!cli.Connected) break; continue; }
+                    junto.SetLength(0); junto.Write(b);
+                    while (junto.Length < 2400 && fila.TryTake(out var mais)) junto.Write(mais);   // até ~50 ms por envio
+                    s.Write(junto.GetBuffer(), 0, (int)junto.Length);
+                }
+            }
+            catch (IOException) { }
+            catch (SocketException) { }
+            catch (ObjectDisposedException) { }
+            finally
+            {
+                Som.Saiu -= receber; Som.Ouvinte(false);
+                Interlocked.Decrement(ref ouvindo);
+                Registro.Info("🎧 celular parou de ouvir: " + nome);
+                Mudou?.Invoke();
             }
         }
 

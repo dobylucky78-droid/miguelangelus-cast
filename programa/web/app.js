@@ -431,6 +431,7 @@ function renderSaida(m) {
   if (m.gravandoSozinho) $('#ajGravarAutoInfo').textContent = '⏺ Gravando agora porque ligou sozinha. ' + $('#ajGravarAutoInfo').textContent;
   if (document.activeElement !== $('#ajFazerEmPe')) $('#ajFazerEmPe').checked = m.fazerEmPe !== false;
   $('#ajVertical').textContent = m.vertical || '';
+  if ($('#ctTrzEstado')) $('#ctTrzEstado').textContent = m.vertical || '';     // (0.1.26) o mesmo andamento na aba ✂ Cortes
   if (!m.aoVivo && !m.gravando && m.vertical && !/^✔/.test(m.vertical)) $('#saidaInfo').textContent = '📱 ' + m.vertical;
   const p = $('#pillSaida'); p.classList.toggle('vivo', m.aoVivo); p.lastElementChild.textContent = m.aoVivo ? 'AO VIVO ' + m.tempoAr : 'Fora do ar';
   $('#pillGrav').hidden = !m.gravando; $('#pillGrav').lastElementChild.textContent = 'Gravando ' + m.tempoGrav;
@@ -499,6 +500,12 @@ $('#btnEmPeArq').onclick = () => {
   if (isNaN(ini) || isNaN(fim)) return alert('Escreva o trecho como 25:10 ou 1:02:30 (ou deixe em branco).');
   enviar({ tipo: 'emPeArquivo', ini, fim, atraso: +$('#emPeAtraso').value || 0 });
 };
+// (0.1.26, backlog 18) o mesmo, pela aba ✂ Cortes
+$('#ctTrzBtn').onclick = () => {
+  const ini = seg($('#ctTrzIni').value), fim = seg($('#ctTrzFim').value);
+  if (isNaN(ini) || isNaN(fim)) return alert('Escreva o trecho como 25:10 ou 1:02:30 (ou deixe em branco).');
+  enviar({ tipo: 'emPeArquivo', ini, fim, atraso: +$('#ctTrzAtraso').value || 0 });
+};
 // ---------- som ----------
 let SOM = null; const pico = { E: -120, D: -120, tE: 0, tD: 0 };
 const pct = db => Math.max(0, Math.min(100, (db + 60) / 60 * 100));     // -60 dB .. 0 dB
@@ -534,10 +541,18 @@ function renderNivel(m) {
   const nivTxt = m.estado === 'ok' ? niv : ''; $('#somNiv').textContent = nivTxt; $('#smNiv').textContent = nivTxt;
   $('#btnMudo').classList.toggle('on', m.mudo); $('#btnMudo').textContent = m.mudo ? 'MUDO (clique para voltar)' : 'Mudo';
   S.mudo = m.mudo;
+  S.fone = !!m.fone; $('#btnFone').classList.toggle('on', S.fone); $('#btnFone').textContent = S.fone ? '🎧 Ouvindo' : '🎧 Ouvir';
   // (0.1.7) o som que a cena do ar pede
   const sc = $('#somCena'); sc.textContent = m.cenaSom ? '🔊 ' + m.cenaSom : ''; sc.classList.toggle('erro', !!m.cenaMuda); sc.classList.toggle('dica', !m.cenaMuda);
 }
 $('#btnMudo').onclick = () => enviar({ tipo: 'mudo', ligado: !S.mudo });
+// (0.1.26, backlog 20.1) 🎧 ouvir a transmissão neste computador
+const AVISO_FONE = 'Vai tocar neste computador o som da transmissão.\n\nUse FONE: se as caixas da igreja estiverem ligadas aqui, o som volta pelos microfones (eco/microfonia).\n\nLigar?';
+function ligarFone(ligar) {
+  if (ligar && !confirm(AVISO_FONE)) { if ($('#smFone')) $('#smFone').checked = false; return; }
+  enviar({ tipo: 'fone', ligado: ligar });     // a saída e o volume guardados (Ajustes › Som)
+}
+$('#btnFone').onclick = () => ligarFone(!S.fone);
 
 function renderSomCfg(m) {
   SOM = m;
@@ -560,6 +575,13 @@ function renderSomCfg(m) {
   $('#smEstado').textContent = m.estado !== 'ok' && m.estado !== 'sem som' ? m.estado : '';
   $('#smRede').hidden = m.perfil !== 'ui24r';
   mostrarAtraso(m.atraso);
+  // (0.1.26) 🎧
+  $('#smFoneSaida').innerHTML = '<option value="">Saída padrão do Windows</option>' + (m.foneSaidas || []).map(d => `<option value="${esc(d.id)}">${esc(d.nome)}</option>`).join('');
+  $('#smFoneSaida').value = m.foneSaida || ''; if ($('#smFoneSaida').value !== (m.foneSaida || '')) $('#smFoneSaida').value = '';
+  $('#smFone').checked = !!m.foneLigado; S.fone = !!m.foneLigado;
+  if (document.activeElement !== $('#smFoneVol')) { $('#smFoneVol').value = String(m.foneVolume ?? -6); }
+  $('#smFoneVolTxt').textContent = (+$('#smFoneVol').value > 0 ? '+' : '') + $('#smFoneVol').value.replace('-', '−') + ' dB';
+  $('#smFoneEstado').textContent = m.foneLigado ? '· ' + m.foneEstado : '';
   $('#smAbaixar').checked = m.abaixar; $('#smAbaixarDb').value = String(m.abaixarDb); $('#smAbaixarDb').disabled = !m.abaixar; $('#smVolVideo').value = String(m.volumeVideo);
   $('#smAcab').checked = m.acabamento; for (const [id, k] of [['#smAcabG', 'acabGraves'], ['#smAcabEq', 'acabEq'], ['#smAcabComp', 'acabComp']]) { $(id).checked = m[k]; $(id).disabled = !m.acabamento; }
   $('#smNivelar').checked = m.nivelar; $('#smAlvo').value = String(m.alvo); $('#smAlvo').disabled = !m.nivelar;
@@ -600,6 +622,9 @@ $('#smAtraso').oninput = () => mudarAtraso($('#smAtraso').value);
 $('#smAtrasoN').onchange = () => mudarAtraso($('#smAtrasoN').value);
 $('#btnAtrasoMenos').onclick = () => mudarAtraso(+$('#smAtrasoN').value - 10);
 $('#btnAtrasoMais').onclick = () => mudarAtraso(+$('#smAtrasoN').value + 10);
+$('#smFone').onchange = () => ligarFone($('#smFone').checked);
+$('#smFoneSaida').onchange = () => enviar({ tipo: 'fone', saida: $('#smFoneSaida').value || '' });   // ligado: religa na outra saída
+$('#smFoneVol').oninput = () => { const v = +$('#smFoneVol').value; $('#smFoneVolTxt').textContent = (v > 0 ? '+' : '') + String(v).replace('-', '−') + ' dB'; enviar({ tipo: 'fone', soVolume: true, volume: v }); };
 $('#smAbaixar').onchange = () => salvarSom({ soGanho: true, abaixar: $('#smAbaixar').checked });
 $('#smAbaixarDb').onchange = () => salvarSom({ soGanho: true, abaixarDb: +$('#smAbaixarDb').value });
 $('#smVolVideo').onchange = () => salvarSom({ soGanho: true, volumeVideo: +$('#smVolVideo').value });

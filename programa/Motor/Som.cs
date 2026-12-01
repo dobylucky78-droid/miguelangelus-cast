@@ -46,6 +46,9 @@ namespace MiguelAngelusCast.Motor
         public double MisturaVozesAcimaDb { get; set; } = 3;
         public bool MisturaLembrar { get; set; } = true;
         public Dictionary<string, string> PapelCanais { get; set; } = new Dictionary<string, string>();   // NOME DO CANAL → fala | voz | instrumento | fora   // quanto o automático pode mexer, para cima ou para baixo, do ponto de partida
+        // (0.1.26, backlog 20.1) 🎧 ouvir a transmissão: onde e quanto (ligar NÃO fica guardado: nasce desligado a cada abertura)
+        public string FoneSaida { get; set; } = "";          // id da saída do Windows; "" = a saída padrão
+        public double FoneVolumeDb { get; set; } = -6;
     }
 
     public sealed class DispositivoSom
@@ -361,6 +364,50 @@ namespace MiguelAngelusCast.Motor
         // + som dos vídeos tocando, com o som da mesa abaixado enquanto isso
         public void Ler(float[] dst, int quadros)
         {
+            lock (travaLer) { ultLerTx = Environment.TickCount64; LerMistura(dst, quadros); }
+            Avisar(dst, quadros * 2);            // (0.1.26, backlog 20) 🎧 o mesmo som que vai para a live
+        }
+
+        // ---------- (0.1.26, backlog 20) 🎧 ouvir a transmissão: no computador (Fone) e nos celulares ----------
+        // Cada bloco de 10 ms que sai vai para quem está ouvindo. Fora do ar ninguém lê o som: aí a "bomba" lê a mesma
+        // mistura no mesmo ritmo, enquanto houver alguém ouvindo (e para sozinha quando a live/gravação começa a ler).
+        public event Action<float[], int> Saiu;
+        readonly object travaLer = new object(); long ultLerTx; bool foneLendo;
+        int ouvintes; Thread bomba;
+        void Avisar(float[] s, int n) { var h = Saiu; if (h == null) return; try { h(s, n); } catch (Exception e) { Registro.Erro("ouvir a transmissão", e); } }
+        public void Ouvinte(bool entra)
+        {
+            lock (travaLer)
+            {
+                ouvintes = Math.Max(0, ouvintes + (entra ? 1 : -1));
+                if (ouvintes > 0 && bomba == null) { bomba = new Thread(Bombear) { IsBackground = true, Name = "ouvir", Priority = ThreadPriority.AboveNormal }; bomba.Start(); }
+            }
+        }
+        void Bombear()
+        {
+            const int bloco = Taxa / 100;
+            var amostras = new float[bloco * 2];
+            var rel = System.Diagnostics.Stopwatch.StartNew(); long n = 0;
+            while (true)
+            {
+                lock (travaLer) if (ouvintes == 0) { bomba = null; return; }
+                double alvo = n * 10.0, agora = rel.Elapsed.TotalMilliseconds;
+                if (agora < alvo) { Thread.Sleep(Math.Max(1, (int)(alvo - agora))); continue; }
+                if (agora - alvo > 200) n = (long)(agora / 10.0);        // o computador engasgou: não tenta "alcançar"
+                bool leu = false;
+                lock (travaLer)
+                    if (Environment.TickCount64 - ultLerTx >= 300)      // a live/gravação não está lendo
+                    {
+                        foneLendo = true;
+                        try { LerMistura(amostras, bloco); leu = true; } catch (Exception e) { Registro.Erro("ouvir (fora do ar)", e); }
+                        finally { foneLendo = false; }
+                    }
+                if (leu) Avisar(amostras, amostras.Length);
+                n++;
+            }
+        }
+        void LerMistura(float[] dst, int quadros)
+        {
             LerMesa(dst, quadros);
             int n = quadros * 2;
             bool video = VideoComSom();
@@ -488,7 +535,9 @@ namespace MiguelAngelusCast.Motor
                     // faltou som: termina o bloco descendo suave até zero (sem degrau) e junta o colchão de novo
                     float ue = tem >= 2 ? dst[tem - 2] : 0, ud = tem >= 2 ? dst[tem - 1] : 0; int resto = (n - tem) / 2;
                     for (int i = 0; i < resto; i++) { float k = 1f - (i + 1f) / resto; dst[tem + i * 2] = ue * k; dst[tem + i * 2 + 1] = ud * k; }
-                    enchendo = true; faltas++;
+                    enchendo = true;
+                    if (foneLendo) return;          // (0.1.26) fora do ar (só o 🎧 lendo): não conta nem registra
+                    faltas++;
                     // (0.1.17) registro com a hora; se virar rajada (o problema antigo), só as 20 primeiras e depois 1 resumo por minuto
                     var agora = DateTime.Now;
                     if (faltas <= 20) Registro.Info("som: faltou som da entrada (falta nº " + faltas + ")");
