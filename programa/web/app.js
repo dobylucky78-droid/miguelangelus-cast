@@ -495,12 +495,13 @@ $('#ajFazerEmPe').onchange = e => enviar({ tipo: 'fazerEmPe', on: e.target.check
 $('#btnMomentos').onclick = () => enviar({ tipo: 'abrirMomentos' });
 // "1:02:30", "25:10" ou "90" → segundos; vazio = -1
 const seg = t => { t = (t || '').trim().replace(/[hm]/g, ':').replace(/s$/, ''); if (!t) return -1; const p = t.split(':').map(Number); return p.some(isNaN) ? NaN : p.reduce((a, v) => a * 60 + v, 0); };
-$('#btnEmPeArq').onclick = () => {
-  const ini = seg($('#emPeIni').value), fim = seg($('#emPeFim').value);
-  if (isNaN(ini) || isNaN(fim)) return alert('Escreva o trecho como 25:10 ou 1:02:30 (ou deixe em branco).');
-  enviar({ tipo: 'emPeArquivo', ini, fim, atraso: +$('#emPeAtraso').value || 0 });
+// (0.1.27) a versão em pé de um vídeo do computador saiu do Ajustes: fica só na aba ✂ Cortes; o botão de lá leva até ela
+$('#btnEmPeIr').onclick = () => {
+  $('#dlgAjustes')?.close?.();
+  $('nav [data-tela="cortes"]').click();
+  $('#ctTrazer').open = true; $('#ctTrazer').scrollIntoView({ block: 'nearest' });
 };
-// (0.1.26, backlog 18) o mesmo, pela aba ✂ Cortes
+// (0.1.26, backlog 18) pela aba ✂ Cortes
 $('#ctTrzBtn').onclick = () => {
   const ini = seg($('#ctTrzIni').value), fim = seg($('#ctTrzFim').value);
   if (isNaN(ini) || isNaN(fim)) return alert('Escreva o trecho como 25:10 ou 1:02:30 (ou deixe em branco).');

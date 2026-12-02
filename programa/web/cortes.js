@@ -18,15 +18,22 @@ $('#ctEstado').addEventListener('click', e => {
   const c = e.target.closest('[data-copiar]');
   if (c) navigator.clipboard.writeText(c.dataset.copiar).then(() => c.textContent = '✔ copiado', () => prompt('Copie o link:', c.dataset.copiar));
 });
+// (0.1.27, backlog 21.1) cada vídeo: ☑ (no modo marcar) + o item + 🗑; ☁ = também está na nuvem
+const ctChave = (nome, corte) => (corte ? 'c:' : 'h:') + nome;
+const ctMb = b => !b ? '' : b >= 1073741824 ? (b / 1073741824).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' GB' : Math.max(1, Math.round(b / 1048576)) + ' MB';
+const ctMarca = (nome, corte) => CT.marcar ? `<input type="checkbox" data-marca="${esc(ctChave(nome, corte))}" ${CT.marcados?.has(ctChave(nome, corte)) ? 'checked' : ''} title="Marcar para apagar">` : '';
+const ctLixo = (nome, corte, origem) => `<button class="peq ct-lixo" data-lixo="${esc(nome)}" data-corte="${corte ? 1 : ''}" data-origem="${origem}" title="Apagar…">🗑</button>`;
 function ctRenderLista(m) {
   CT.videos = m.videos || [];
-  $('#ctVideos').innerHTML = CT.videos.map(v => `<button class="ct-item ${v.arquivo === CT.arquivo ? 'sel' : ''}" data-arq="${esc(v.arquivo)}">
-      <b>${esc(v.nome)}</b><span class="dica">${esc(v.quando)} · ${v.transcrito ? `${v.candidatos} sugest${v.candidatos === 1 ? 'ão' : 'ões'}` : 'sem transcrição ainda'}</span></button>`).join('')
+  $('#ctVideos').innerHTML = CT.videos.map(v => `<div class="ct-linha">${ctMarca(v.arquivo, false)}<button class="ct-item ${v.arquivo === CT.arquivo ? 'sel' : ''}" data-arq="${esc(v.arquivo)}">
+      <b>${esc(v.nome)}</b><span class="dica">${esc(v.quando)} · ${v.transcrito ? `${v.candidatos} sugest${v.candidatos === 1 ? 'ão' : 'ões'}` : 'sem transcrição ainda'}${v.tamanho ? ' · ' + ctMb(v.tamanho) : ''}${v.nuvem ? ' · ☁ também na nuvem' : ''}</span></button>${ctLixo(v.arquivo, false, 'pc')}</div>`).join('')
     || '<p class="dica">Nenhuma homilia em pé ainda. Elas aparecem aqui depois da Missa (homilia gravada pelo Cast) ou pelo "➕ Trazer vídeo do computador…" acima.</p>';
   CT.cortes = m.cortes || []; CT.ytConectado = !!m.ytConectado; CT.ytEnviando = !!m.ytEnviando;
-  $('#ctProntos').innerHTML = CT.cortes.map(c => `<div class="dica" style="display:flex;gap:6px;align-items:center;justify-content:space-between;margin:3px 0">
-      <span>✂ ${esc(c.nome.replace(/\.mp4$/i, ''))}${c.yt ? ` · <a href="#" data-yt-abrir="${esc(c.nome)}" title="Abrir no YouTube Studio">▶ no YouTube (privado)</a>` : ''}</span>
-      <button class="peq" data-pub="${esc(c.nome)}">Publicar…</button></div>`).join('') || '<p class="dica">Nenhum ainda.</p>';
+  $('#ctProntos').innerHTML = CT.cortes.map(c => `<div class="ct-linha dica" style="align-items:center;margin:3px 0">${ctMarca(c.nome, true)}
+      <span class="ct-corpo">✂ ${esc(c.nome.replace(/\.mp4$/i, ''))}${c.tamanho ? ' · ' + ctMb(c.tamanho) : ''}${c.nuvem ? ' · ☁' : ''}${c.yt ? ` · <a href="#" data-yt-abrir="${esc(c.nome)}" title="Abrir no YouTube Studio">▶ no YouTube (privado)</a>` : ''}</span>
+      <button class="peq" data-pub="${esc(c.nome)}">Publicar…</button>${ctLixo(c.nome, true, 'pc')}</div>`).join('') || '<p class="dica">Nenhum ainda.</p>';
+  $('#ctNHom').textContent = CT.videos.length ? `(${CT.videos.length})` : '';
+  $('#ctNCor').textContent = CT.cortes.length ? `(${CT.cortes.length})` : '';
   if (CT.pub) ctPubAtualizar();
   $('#ctModelo').hidden = !!m.temModelo;
   const sel = $('#ctMusica'), atual = sel.value || ctLs('ctMusica');
@@ -47,19 +54,46 @@ function ctAbrir(arq) {
 
 function ctRenderTexto(m) {
   if (m.arquivo !== CT.arquivo) return;
-  CT.falas = m.falas || []; CT.cand = m.candidatos || [];
+  CT.falas = m.falas || []; CT.cand = (m.candidatos || []).filter(c => !ctDescartado(c));
+  $('#ctSugBarra').hidden = !m.falas;
   if (!m.falas) {
     $('#ctFalas').innerHTML = '<p class="dica">Ainda sem transcrição. O Cast transcreve sozinho depois da Missa (com a live e a gravação desligadas), se o modelo de fala estiver baixado. Dá para marcar o trecho pelo vídeo e gerar o corte sem legenda.</p>';
     $('#ctCandidatos').innerHTML = '';
     return;
   }
-  $('#ctCandidatos').innerHTML = CT.cand.map((c, k) => `<div class="ct-cand" data-k="${k}">
-      <div class="linha" style="justify-content:space-between;align-items:center"><b>${ctTempo(c.I)}–${ctTempo(c.F)} · ${Math.round(c.F - c.I)} s</b>
-        <span><button class="peq" data-a="ver">▶ Ver</button> <button class="peq" data-a="usar">Usar este trecho</button></span></div>
-      <div class="dica">${esc(c.Motivo || '')}</div>
-      <div class="ct-cand-txt">${esc(c.Texto)}</div></div>`).join('') || '<p class="dica">Nenhuma sugestão (homilia curta?). Marque o trecho na transcrição.</p>';
+  ctRenderCand();
   ctRenderFalas();
 }
+// (0.1.27, backlog 21.2) 👎 descartados ficam lembrados por homilia (não voltam nas próximas buscas)
+const ctDescLer = () => { try { return JSON.parse(ctLs('ctDesc:' + CT.arquivo) || '[]'); } catch { return []; } };
+const ctDescartado = c => ctDescLer().some(([a, b]) => Math.abs(a - c.I) < 0.5 && Math.abs(b - c.F) < 0.5);
+function ctRenderCand(aviso = '') {
+  $('#ctCandidatos').innerHTML = (aviso ? `<p class="dica" style="color:var(--ac)">${esc(aviso)}</p>` : '') + (CT.cand.map((c, k) => `<div class="ct-cand" data-k="${k}">
+      <div class="linha" style="justify-content:space-between;align-items:center"><b>${ctTempo(c.I)}–${ctTempo(c.F)} · ${Math.round(c.F - c.I)} s</b>
+        <span><button class="peq" data-a="ver">▶ Ver</button> <button class="peq" data-a="usar">Usar este trecho</button> <button class="peq" data-a="descartar" title="Tirar da lista (não volta nas próximas buscas desta homilia)">👎</button></span></div>
+      <div class="dica">${esc(c.Motivo || '')}</div>
+      <div class="ct-cand-txt">${esc(c.Texto)}</div></div>`).join('') || '<p class="dica">Nenhuma sugestão com essas escolhas. Troque a duração ou o assunto, ou marque o trecho na transcrição.</p>');
+}
+function ctSugPedir(novo) {
+  if (!CT.arquivo || !CT.falas.length) return;
+  const [min, max] = $('#ctSugDur').value.split('-').map(Number);
+  const dentro = $('#ctSugDentro').checked;
+  if (dentro && (CT.ini == null || CT.fim == null)) return alert('Marque antes o início e o fim do trecho onde procurar.');
+  const excluir = [...ctDescLer(), ...(novo ? [] : CT.cand.map(c => [c.I, c.F]))];
+  $('#ctCandidatos').insertAdjacentHTML('afterbegin', '<p class="dica" id="ctSugEsperar">🔎 procurando…</p>');
+  enviar({ tipo: 'cortesSugerir', arquivo: CT.arquivo, novo, min, max, palavras: $('#ctSugPal').value, de: dentro ? CT.ini : null, ate: dentro ? CT.fim : null, excluir, quantos: 5 });
+}
+$('#ctSugProcurar').onclick = () => ctSugPedir(true);
+$('#ctSugMais').onclick = () => ctSugPedir(false);
+$('#ctSugPal').addEventListener('keydown', e => { if (e.key === 'Enter') ctSugPedir(true); });
+window.chrome?.webview?.addEventListener('message', e => {
+  const m = e.data; if (m?.tipo !== 'cortesMais' || m.arquivo !== CT.arquivo) return;
+  const novos = (m.candidatos || []).filter(c => !ctDescartado(c));
+  if (m.novo) CT.cand = novos;
+  else CT.cand = [...CT.cand, ...novos].sort((a, b) => a.I - b.I);
+  ctRenderCand(!novos.length ? (m.novo ? '' : 'Não achei mais trechos diferentes com essas escolhas.') : m.novo ? '' : `➕ ${novos.length} trecho${novos.length > 1 ? 's' : ''} a mais.`);
+  ctRenderFalas();
+});
 function ctRenderFalas() {
   $('#ctFalas').innerHTML = CT.falas.map((f, i) => {
     const dentro = CT.ini != null && CT.fim != null && f.I >= CT.ini - 0.05 && f.F <= CT.fim + 0.05;
@@ -95,6 +129,11 @@ $('nav [data-tela="cortes"]').addEventListener('click', () => enviar({ tipo: 'co
 $('#ctVideos').addEventListener('click', e => { const b = e.target.closest('[data-arq]'); if (b) ctAbrir(b.dataset.arq); });
 $('#ctCandidatos').addEventListener('click', e => {
   const b = e.target.closest('[data-a]'), c = CT.cand[+e.target.closest('[data-k]')?.dataset.k]; if (!b || !c) return;
+  if (b.dataset.a === 'descartar') {                 // (0.1.27) 👎
+    ctLs('ctDesc:' + CT.arquivo, JSON.stringify([...ctDescLer(), [c.I, c.F]]));
+    CT.cand = CT.cand.filter(x => x !== c); ctRenderCand(); ctRenderFalas();
+    return;
+  }
   if (b.dataset.a === 'ver') ctTocar(c.I, c.F);
   CT.ini = c.I; CT.fim = c.F; ctMarcar();
 });
@@ -267,11 +306,13 @@ function nhRender(m) {
   const pc = Math.min(100, m.usoApp * 100 / lim);
   $('#nhBarra').style.width = pc + '%'; $('#nhBarra').style.background = pc >= 90 ? 'var(--vivo)' : pc >= 75 ? 'var(--av)' : 'var(--ac)';
   if (m.estado) $('#nhEstado').textContent = m.estado;
-  const it = (a, corte) => `<div class="ct-item" style="cursor:default"><b>${corte ? '✂ ' : ''}${esc(a.nome.replace(/\.mp4$/i, '').replace(' (em pé)', ''))}</b>
+  const it = (a, corte) => `<div class="ct-linha">${ctMarca(a.nome, corte)}<div class="ct-item ct-corpo" style="cursor:default"><b>${corte ? '✂ ' : ''}${esc(a.nome.replace(/\.mp4$/i, '').replace(' (em pé)', ''))}</b>
       <span class="dica">${esc(a.quando)} · ${nhMb(a.tamanho)}${!corte ? (a.texto ? ' · com transcrição' : ' · sem transcrição') : ''}
-      ${a.local ? ' · ✔ neste computador' : ` · <button class="peq" data-nh-baixar="${esc(a.nome)}" data-corte="${corte ? 1 : ''}" ${m.rodando ? 'disabled' : ''}>⬇ Baixar</button>`}</span></div>`;
+      ${a.local ? ' · ✔ neste computador' : ` · <button class="peq" data-nh-baixar="${esc(a.nome)}" data-corte="${corte ? 1 : ''}" ${m.rodando ? 'disabled' : ''}>⬇ Baixar</button>`}</span></div>${ctLixo(a.nome, corte, 'nuvem')}</div>`;
   const h = (m.homilias || []).map(a => it(a, false)).join(''), c = (m.cortes || []).map(a => it(a, true)).join('');
   $('#nhLista').innerHTML = (h || c) ? h + c : (m.lido ? '<p class="dica">Nada na nuvem ainda. As homilias vão sozinhas depois da Missa (com a live e a gravação desligadas).</p>' : '');
+  const nN = (m.homilias || []).length + (m.cortes || []).length;
+  $('#ctNNuvem').textContent = nN ? `(${nN})` : '';
   if (!$('#nhPol').open) {
     $('#nhEnvHom').checked = p.EnviarHomilias !== false; $('#nhEnvCor').checked = p.EnviarCortes !== false;
     $('#nhLimite').value = p.LimiteGb ?? 20; $('#nhDiasHom').value = p.DiasHomilias ?? 30; $('#nhDiasCor').value = p.DiasCortes ?? 90;
@@ -300,3 +341,99 @@ $('#nhLiberar').onclick = () => {
   const p = NH?.politica || {};
   if (confirm(`Mandar para a lixeira do Drive as homilias mais antigas (e depois os cortes) até o Cast ficar em 80% do limite de ${p.LimiteGb || 20} GB?\nDá para recuperar pela lixeira do Drive por 30 dias. Os arquivos deste computador não são apagados.`)) enviar({ tipo: 'nuvemHomLiberar' });
 };
+
+// ---------- (0.1.27, backlog 21.3) seções da esquerda que abrem e fecham (o Cast lembra) ----------
+for (const d of $$('.ct-lado details[data-sec]')) {
+  const k = 'ctSec:' + d.dataset.sec, v = ctLs(k);
+  if (v) d.open = v === '1';
+  d.addEventListener('toggle', () => ctLs(k, d.open ? '1' : '0'));
+}
+// botão dentro do título (↻, Abrir no Drive, Abrir os cortes): faz o que é dele sem abrir/fechar a seção
+$('.ct-lado').addEventListener('click', e => { if (e.target.closest('summary button')) e.preventDefault(); });
+
+// ---------- (0.1.27, backlog 21.1) 🗑 apagar: deste computador (Lixeira do Windows) e/ou da nuvem (lixeira do Drive) ----------
+CT.marcar = false; CT.marcados = new Set();
+const ctBaseH = nome => nome.replace(/\.mp4$/i, '').replace(' (em pé)', '');
+// onde cada vídeo está: { nome, corte, pc, nuvem }
+function ctOnde(nome, corte) {
+  const pc = corte ? CT.cortes.some(c => c.nome === nome) : CT.videos.some(v => v.arquivo === nome);
+  const nuvem = !!NH?.conectado && (corte ? (NH.cortes || []) : (NH.homilias || [])).some(a => a.nome === nome);
+  return { nome, corte, pc, nuvem };
+}
+// cortes feitos de uma homilia: "<homilia> - corte 1m02-2m10.mp4"
+const ctCortesDe = h => {
+  const pre = ctBaseH(h) + ' - corte ';
+  return [...new Set([...CT.cortes.map(c => c.nome), ...(NH?.cortes || []).map(a => a.nome)])].filter(n => n.startsWith(pre));
+};
+let ctApagando = null;
+function ctAbrirApagar(lista, origem) {
+  lista = lista.filter(x => x.pc || x.nuvem);
+  if (!lista.length) return;
+  ctApagando = lista;
+  const nh = lista.filter(x => !x.corte).length, nc = lista.length - nh;
+  const nomeDe = x => (x.corte ? '✂ ' : '') + ctBaseH(x.nome) + ` <span style="opacity:.7">(${[x.pc && 'computador', x.nuvem && 'nuvem'].filter(Boolean).join(' e ')})</span>`;
+  $('#apLista').innerHTML = lista.slice(0, 30).map(x => `<div>${nomeDe(x)}</div>`).join('') + (lista.length > 30 ? `<div>… e mais ${lista.length - 30}</div>` : '');
+  const temPc = lista.some(x => x.pc), temNuvem = lista.some(x => x.nuvem);
+  const op = (id, tem, marcado, txt) => { const c = $(id); c.disabled = !tem; c.checked = tem && marcado; c.closest('label').classList.toggle('off', !tem); c.nextElementSibling.textContent = txt; };
+  op('#apPc', temPc, origem !== 'nuvem', 'Deste computador (vai para a Lixeira do Windows)' + (temPc ? '' : ': não está aqui'));
+  op('#apNuvem', temNuvem, origem !== 'pc', 'Da nuvem (vai para a lixeira do Google Drive: dá para recuperar por 30 dias)' + (temNuvem ? '' : NH?.conectado ? ': não está lá' : ': nuvem não conectada'));
+  const juntos = [...new Set(lista.filter(x => !x.corte).flatMap(x => ctCortesDe(x.nome)))].filter(n => !lista.some(x => x.corte && x.nome === n));
+  $('#apJuntoL').hidden = !juntos.length; $('#apJunto').checked = false;
+  $('#apJuntoTxt').textContent = `Apagar também ${juntos.length === 1 ? 'o corte feito' : `os ${juntos.length} cortes feitos`} ${nh === 1 ? 'desta homilia' : 'destas homilias'} (de fábrica, os cortes ficam)`;
+  $('#dlgApagar h3').textContent = `🗑 Apagar ${[nh && `${nh} homilia${nh > 1 ? 's' : ''}`, nc && `${nc} corte${nc > 1 ? 's' : ''}`].filter(Boolean).join(' e ')}`;
+  $('#dlgApagar').showModal();
+}
+$('#apCancelar').onclick = () => $('#dlgApagar').close();
+$('#apOk').onclick = () => {
+  const pc = $('#apPc').checked, nuvem = $('#apNuvem').checked, junto = !$('#apJuntoL').hidden && $('#apJunto').checked;
+  if (!pc && !nuvem) return alert('Marque de onde apagar: deste computador, da nuvem ou dos dois.');
+  const itens = ctApagando.map(x => ({ nome: x.nome, corte: x.corte }));
+  // o vídeo aberto no meio ou o corte no painel de publicar: solta antes (o arquivo não pode estar em uso)
+  if (pc && itens.some(x => !x.corte && x.nome === CT.arquivo)) {
+    const v = $('#ctVideo'); v.pause(); v.removeAttribute('src'); v.load();
+    CT.arquivo = ''; CT.falas = []; CT.cand = []; $('#ctFalas').innerHTML = '<p class="dica">Escolha uma homilia à esquerda.</p>'; $('#ctCandidatos').innerHTML = '';
+  }
+  if (pc && CT.pub && (itens.some(x => x.corte && x.nome === CT.pub) || (junto && itens.some(x => !x.corte && ctCortesDe(x.nome).includes(CT.pub))))) { $('#ctPub').hidden = true; CT.pub = null; }
+  $('#dlgApagar').close();
+  ctMsg('🗑 apagando…');
+  enviar({ tipo: 'cortesApagar', itens, pc, nuvem, cortesJunto: junto });
+  ctMarcarSair();
+};
+document.addEventListener('click', e => {
+  const b = e.target.closest('.ct-lado [data-lixo]'); if (!b) return;
+  e.preventDefault();
+  ctAbrirApagar([ctOnde(b.dataset.lixo, !!b.dataset.corte)], b.dataset.origem);
+});
+// ☑ marcar vários
+function ctMarcarContar() {
+  const n = CT.marcados.size;
+  $('#ctApagarMarcados').textContent = `🗑 Apagar marcados (${n})`; $('#ctApagarMarcados').disabled = !n;
+}
+function ctMarcarRedesenhar() {
+  enviar({ tipo: 'cortesLista' });                       // as listas voltam com (ou sem) as caixinhas
+  if (NH) nhRender(NH);
+}
+function ctMarcarSair() {
+  if (!CT.marcar) return;
+  CT.marcar = false; CT.marcados.clear();
+  $('#ctMarcarBarra').hidden = true; $('#ctMarcarBtn').hidden = false;
+  ctMarcarRedesenhar();
+}
+$('#ctMarcarBtn').onclick = () => {
+  CT.marcar = true; CT.marcados.clear();
+  $('#ctMarcarBarra').hidden = false; $('#ctMarcarBtn').hidden = true;
+  ctMarcarContar(); ctMarcarRedesenhar();
+};
+$('#ctMarcarSair').onclick = ctMarcarSair;
+$('.ct-lado').addEventListener('change', e => {
+  const k = e.target.dataset?.marca; if (!k) return;
+  if (e.target.checked) CT.marcados.add(k); else CT.marcados.delete(k);
+  // o mesmo vídeo aparece no computador e na nuvem: as duas caixinhas andam juntas
+  $$('.ct-lado [data-marca]').forEach(c => { if (c.dataset.marca === k) c.checked = e.target.checked; });
+  ctMarcarContar();
+});
+$('#ctApagarMarcados').onclick = () => ctAbrirApagar([...CT.marcados].map(k => ctOnde(k.slice(2), k[0] === 'c')), 'marcar');
+window.chrome?.webview?.addEventListener('message', e => {
+  const m = e.data; if (m?.tipo !== 'cortesApagado') return;
+  ctMsg(m.texto);
+});

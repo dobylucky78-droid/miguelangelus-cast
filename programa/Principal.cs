@@ -823,7 +823,7 @@ namespace MiguelAngelusCast
                 cortes = r?.Cor.Select(a => new { nome = a.Nome, tamanho = a.Tamanho, quando = a.Quando.ToString("dd/MM/yyyy HH:mm"), local = Local(a.Nome, true) })
             });
         }
-        void LerNuvemHomilias() => System.Threading.Tasks.Task.Run(async () => { await Nuvem.Homilias.Ler(); Na(EnviarNuvemHomilias); });
+        void LerNuvemHomilias() => System.Threading.Tasks.Task.Run(async () => { await Nuvem.Homilias.Ler(); Na(() => { EnviarNuvemHomilias(); EnviarCortesLista(); }); });
         // (0.1.15) a aba ✂ Cortes toca os vídeos da pasta Momentos por https://momentos.local/ (só leitura, só esta pasta)
         string momentosMapeado;
         void MapearMomentos()
@@ -850,20 +850,26 @@ namespace MiguelAngelusCast
         void EnviarCortesLista()
         {
             var l = new System.Collections.Generic.List<object>();
+            // (0.1.27, backlog 21.1) tamanho e "☁ também na nuvem" (pelo que a nuvem leu por último)
+            var un = Nuvem.Conectado ? Nuvem.Homilias.Ultimo : null;
+            var nuvH = new System.Collections.Generic.HashSet<string>(un?.Hom.Select(a => a.Nome) ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+            var nuvC = new System.Collections.Generic.HashSet<string>(un?.Cor.Select(a => a.Nome) ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+            long Tam(string f) { try { return new FileInfo(f).Length; } catch { return 0; } }
             try
             {
                 if (Directory.Exists(PastaMomentos))
                     foreach (var f in Directory.GetFiles(PastaMomentos, "*" + Vertical.Sufixo + ".mp4").OrderByDescending(File.GetLastWriteTime))
                     {
                         var t = Cortes.Ler(f);
-                        l.Add(new { arquivo = Path.GetFileName(f), nome = Path.GetFileNameWithoutExtension(f).Replace(Vertical.Sufixo, ""), quando = File.GetLastWriteTime(f).ToString("dd/MM HH:mm"), transcrito = t != null, candidatos = t?.Candidatos.Count ?? 0 });
+                        l.Add(new { arquivo = Path.GetFileName(f), nome = Path.GetFileNameWithoutExtension(f).Replace(Vertical.Sufixo, ""), quando = File.GetLastWriteTime(f).ToString("dd/MM HH:mm"), transcrito = t != null, candidatos = t?.Candidatos.Count ?? 0, tamanho = Tam(f), nuvem = nuvH.Contains(Path.GetFileName(f)) });
                     }
             }
             catch (Exception ex) { Registro.Erro("lista de cortes", ex); }
             var cortes = new System.Collections.Generic.List<string>();
-            try { var pc = Path.Combine(PastaMomentos, "Cortes"); if (Directory.Exists(pc)) cortes = Directory.GetFiles(pc, "*.mp4").Where(x => !x.EndsWith(".parcial.mp4")).OrderByDescending(File.GetLastWriteTime).Select(Path.GetFileName).ToList(); } catch { }
+            var pcCortes = Path.Combine(PastaMomentos, "Cortes");
+            try { if (Directory.Exists(pcCortes)) cortes = Directory.GetFiles(pcCortes, "*.mp4").Where(x => !x.EndsWith(".parcial.mp4")).OrderByDescending(File.GetLastWriteTime).Select(Path.GetFileName).ToList(); } catch { }
             var yt = YouTube.Shorts;
-            Enviar(new { tipo = "cortesLista", videos = l, cortes = cortes.Select(c => new { nome = c, yt = yt.TryGetValue(c, out var id) ? id : null }), ytConectado = YouTube.Conectado, ytEnviando = YouTube.Enviando, musicas = Cortes.Musicas(PastaMomentos), vinhetas = Cortes.Vinhetas(PastaMomentos), temModelo = Cortes.TemModelo, estado = Cortes.Estado, rodando = Cortes.Rodando || Vertical.Rodando });
+            Enviar(new { tipo = "cortesLista", videos = l, cortes = cortes.Select(c => new { nome = c, yt = yt.TryGetValue(c, out var id) ? id : null, tamanho = Tam(Path.Combine(pcCortes, c)), nuvem = nuvC.Contains(c) }), ytConectado = YouTube.Conectado, ytEnviando = YouTube.Enviando, musicas = Cortes.Musicas(PastaMomentos), vinhetas = Cortes.Vinhetas(PastaMomentos), temModelo = Cortes.TemModelo, estado = Cortes.Estado, rodando = Cortes.Rodando || Vertical.Rodando });
         }
 
         DateTime esperaFeita;   // a celebração em que a tela de espera automática já entrou (não repete)
@@ -1707,6 +1713,24 @@ namespace MiguelAngelusCast
                         Enviar(new { tipo = "cortesTexto", arquivo = Txt("arquivo"), falas = t?.Falas, candidatos = t?.Candidatos, quando = t?.Quando });
                         break;
                     }
+                // (0.1.27, backlog 21.2) mais trechos além das 5 sugestões: duração, assunto, só no trecho marcado, sem os já vistos
+                case "cortesSugerir":
+                    {
+                        var f = NaMomentos(Txt("arquivo")); var t = f == null ? null : Cortes.Ler(f);
+                        if (t == null || t.Falas.Count == 0) { Enviar(new { tipo = "cortesMais", arquivo = Txt("arquivo"), candidatos = Array.Empty<object>(), novo = Sim("novo") }); break; }
+                        double D(string k, double padrao) => m.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : padrao;
+                        var p = new Cortes.PedidoSugestao { Min = Math.Clamp(D("min", 30), 10, 170), Quantos = Math.Clamp(Num("quantos", 5), 1, 20) };
+                        p.Max = Math.Clamp(D("max", 90), p.Min + 5, 180);
+                        if (m.TryGetProperty("de", out var gde) && gde.ValueKind == JsonValueKind.Number) p.De = gde.GetDouble();
+                        if (m.TryGetProperty("ate", out var gat) && gat.ValueKind == JsonValueKind.Number) p.Ate = gat.GetDouble();
+                        p.Palavras = (Txt("palavras") ?? "").Split(new[] { ',', ';', '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(w => w.Trim()).Where(w => w.Length > 0).Take(10).ToList();
+                        if (m.TryGetProperty("excluir", out var gex) && gex.ValueKind == JsonValueKind.Array)
+                            foreach (var x in gex.EnumerateArray())
+                                if (x.ValueKind == JsonValueKind.Array && x.GetArrayLength() == 2 && x[0].ValueKind == JsonValueKind.Number && x[1].ValueKind == JsonValueKind.Number)
+                                    p.Excluir.Add((x[0].GetDouble(), x[1].GetDouble()));
+                        Enviar(new { tipo = "cortesMais", arquivo = Txt("arquivo"), candidatos = Cortes.Sugerir(t, p), novo = Sim("novo") });
+                        break;
+                    }
                 case "corteFala":
                     {
                         var f = NaMomentos(Txt("arquivo")); var t = f == null ? null : Cortes.Ler(f); int i = Num("i", -1);
@@ -1894,6 +1918,64 @@ namespace MiguelAngelusCast
                             var erro = await Nuvem.Homilias.SalvarPolitica(p);
                             Na(() => { Enviar(new { tipo = "cortesMsg", texto = erro == null ? "✔ Política salva na nuvem (vale para todos os computadores conectados)." : "Política salva só neste computador: " + erro }); EnviarNuvemHomilias(); });
                         });
+                        break;
+                    }
+                // (0.1.27, backlog 21.1) 🗑 apagar homilias em pé e cortes: deste computador vão para a Lixeira do Windows
+                // (a homilia leva a transcrição; o corte, a capa); da nuvem, para a lixeira do Drive (30 dias). Os cortes de
+                // uma homilia só vão junto se pedido. O que já foi enviado e é apagado de um lado não volta do outro.
+                case "cortesApagar":
+                    {
+                        bool noPc = Sim("pc"), naNuvem = Sim("nuvem"), junto = Sim("cortesJunto");
+                        var hom = new System.Collections.Generic.List<string>(); var cor = new System.Collections.Generic.List<string>();
+                        if (m.TryGetProperty("itens", out var gap) && gap.ValueKind == JsonValueKind.Array)
+                            foreach (var x in gap.EnumerateArray())
+                            {
+                                var n = x.TryGetProperty("nome", out var nv) && nv.ValueKind == JsonValueKind.String ? nv.GetString() : null;
+                                if (string.IsNullOrWhiteSpace(n) || n.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !n.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)) continue;
+                                (x.TryGetProperty("corte", out var cv) && cv.ValueKind == JsonValueKind.True ? cor : hom).Add(n);
+                            }
+                        if (hom.Count + cor.Count == 0 || !(noPc || naNuvem)) break;
+                        if (Vertical.Rodando || Cortes.Rodando) { Enviar(new { tipo = "cortesApagado", texto = "Espere terminar o que está sendo feito (" + Vertical.Estado + ") e apague depois." }); break; }
+                        if (cor.Count > 0 && YouTube.Enviando) { Enviar(new { tipo = "cortesApagado", texto = "Espere terminar o envio para o YouTube e apague depois." }); break; }
+                        var pcCor = Path.Combine(PastaMomentos, "Cortes");
+                        if (junto)
+                        {
+                            var pre = hom.Select(h => Path.GetFileNameWithoutExtension(h).Replace(Vertical.Sufixo, "") + " - corte ").ToList();
+                            bool DaHomilia(string c) => pre.Any(p => c.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+                            try { if (Directory.Exists(pcCor)) cor.AddRange(Directory.GetFiles(pcCor, "*.mp4").Select(Path.GetFileName).Where(DaHomilia)); } catch { }
+                            if (Nuvem.Homilias.Ultimo != null) cor.AddRange(Nuvem.Homilias.Ultimo.Cor.Select(a => a.Nome).Where(DaHomilia));
+                            cor = cor.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                        }
+                        int nPc = 0; var falhas = new System.Collections.Generic.List<string>();
+                        if (noPc)
+                        {
+                            void Lixeira(string f) { if (File.Exists(f)) Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(f, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin); }
+                            foreach (var (n, corte) in hom.Select(h => (h, false)).Concat(cor.Select(c => (c, true))))
+                            {
+                                var f = corte ? Path.Combine(pcCor, n) : Path.Combine(PastaMomentos, n);
+                                if (!File.Exists(f)) continue;
+                                try
+                                {
+                                    Lixeira(f); nPc++;
+                                    Lixeira(corte ? CapaCorte.Arquivo(f) : Cortes.ArquivoTexto(f));
+                                    Registro.Info("cortes: para a Lixeira do Windows: " + n);
+                                }
+                                catch (Exception ex) { falhas.Add(Path.GetFileNameWithoutExtension(n)); Registro.Erro("apagar " + n, ex); }
+                            }
+                        }
+                        string Resumo(int pcN, int nuvN, string erroNuvem)
+                        {
+                            var partes = new System.Collections.Generic.List<string>();
+                            if (noPc) partes.Add(pcN == 0 ? "nada para apagar neste computador" : $"{pcN} vídeo(s) foram para a Lixeira do Windows");
+                            if (naNuvem) partes.Add(erroNuvem != null ? "na nuvem não deu: " + erroNuvem : nuvN == 0 ? "nada para apagar na nuvem" : $"{nuvN} vídeo(s) foram para a lixeira do Drive (30 dias para recuperar)");
+                            if (falhas.Count > 0) partes.Add("não deu para apagar (em uso?): " + string.Join(", ", falhas));
+                            return "🗑 " + string.Join(" · ", partes);
+                        }
+                        EnviarCortesLista();
+                        if (!naNuvem) { Enviar(new { tipo = "cortesApagado", texto = Resumo(nPc, 0, null) }); break; }
+                        if (!Nuvem.Conectado) { Enviar(new { tipo = "cortesApagado", texto = Resumo(nPc, 0, "a nuvem não está conectada") }); break; }
+                        Enviar(new { tipo = "cortesApagado", texto = "🗑 apagando na nuvem…" });
+                        Nuvem.Homilias.Apagar(hom, cor, (nNuvem, erro) => Na(() => { EnviarNuvemHomilias(); EnviarCortesLista(); Enviar(new { tipo = "cortesApagado", texto = Resumo(nPc, nNuvem, erro) }); }));
                         break;
                     }
                 case "cortesPasta":

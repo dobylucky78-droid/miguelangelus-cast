@@ -460,6 +460,27 @@ html.tela-travada{overflow:hidden;overflow-anchor:none;scrollbar-gutter:stable}
 .ct-videos{display:flex;flex-direction:column;gap:6px}
 .ct-item{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:2px;padding:8px 10px}
 .ct-item.sel{border-color:var(--ac);background:var(--acx)}
+/* (0.1.27, backlog 21) seções que abrem e fecham, 🗑 e ☑ marcar */
+details.ct-sec{margin-top:10px;border-top:1px solid var(--bd);padding-top:8px}
+details.ct-sec>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--su);letter-spacing:.06em;text-transform:uppercase;margin-bottom:6px;min-height:32px}
+details.ct-sec>summary::-webkit-details-marker{display:none}
+details.ct-sec>summary::before{content:'▸';font-size:14px;width:12px}
+details.ct-sec[open]>summary::before{content:'▾'}
+details.ct-sec>summary .ct-n{text-transform:none;letter-spacing:0}
+details.ct-sec>summary .dir{margin-left:auto;text-transform:none;letter-spacing:0;display:flex;gap:4px}
+.ct-linha{display:flex;gap:6px;align-items:stretch}
+.ct-linha>.ct-item,.ct-linha>.ct-corpo{flex:1;min-width:0}
+.ct-linha .ct-lixo{min-height:0;padding:2px 8px;align-self:center}
+.ct-linha input[type=checkbox]{width:auto;min-height:0;margin:0;align-self:center}
+.ct-marcar{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.ct-perigo{border-color:var(--vivo)!important;color:var(--vivo)!important}
+dialog.ct-apagar{width:min(480px,92vw);background:var(--pn);color:var(--tx);border:1px solid var(--bd);border-radius:14px;padding:18px 22px;box-shadow:0 20px 60px rgba(0,0,0,.55)}
+dialog.ct-apagar::backdrop{background:rgba(0,0,0,.6)}
+dialog.ct-apagar .ap-op{display:flex;gap:8px;align-items:flex-start;margin:6px 0;font-size:14px}
+dialog.ct-apagar .ap-op input{width:auto;min-height:0;margin-top:3px}
+dialog.ct-apagar .ap-op.off{opacity:.45}
+/* (0.1.27, backlog 21.2) mais sugestões */
+.ct-mais{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
 #ctVideo{width:100%;max-height:68vh;background:#000;border-radius:8px;aspect-ratio:9/16;object-fit:contain}
 .ct-trecho{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
 .ct-cand{border:1px solid var(--bd);border-radius:8px;padding:8px 10px;margin-bottom:8px}

@@ -246,8 +246,21 @@ namespace MiguelAngelusCast.Motor
         static readonly string[] peso = { "precisamos", "devemos", "deus quer", "deus nos", "nao tenham medo", "nao tenha medo", "amor", "esperanca", " fe ", "vida eterna", "ressurreicao", "perdao", "misericordia", "coracao", "eternidade", "salvacao", "santidade", "ceu", "oracao", "familia" };
         static readonly string[] conclusao = { "por isso", "portanto", "que deus", "que o senhor", "amem", "assim seja", "fiquem com deus", "e isso que", "o que importa" };
 
-        public static List<Candidato> Sugerir(Transcricao t)
+        // (0.1.27, backlog 21.2) pedir mais trechos: duração, assunto (palavras), só dentro de um pedaço, sem repetir os já vistos
+        public sealed class PedidoSugestao
         {
+            public double Min = 30, Max = 90;
+            public List<string> Palavras = new();
+            public double? De, Ate;
+            public List<(double I, double F)> Excluir = new();
+            public int Quantos = 5;
+        }
+        public static List<Candidato> Sugerir(Transcricao t) => Sugerir(t, new PedidoSugestao());
+        public static List<Candidato> Sugerir(Transcricao t, PedidoSugestao p)
+        {
+            var palavras = p.Palavras.Select(w => " " + Sem(w).Trim() + " ").Where(w => w.Trim().Length >= 3).Distinct().ToList();
+            // pelo radical: "perdão" acha perdoar/perdoou; "família" acha famílias
+            var radicais = palavras.Select(w => w.Trim()).Select(w => w.Length > 4 ? Regex.Replace(w, "(oes|aes|ao|as|os|es|a|o|e|s)$", "") : w).Distinct().ToList();
             // frases completas: junta as falas até um ponto final, interrogação ou exclamação
             var frases = new List<Frase>(); Frase cur = null;
             foreach (var f in t.Falas)
@@ -262,15 +275,26 @@ namespace MiguelAngelusCast.Motor
 
             var todos = new List<Candidato>();
             for (int i = 0; i < frases.Count; i++)
+            {
+                if (p.De is double de && frases[i].I < de - 0.05) continue;
                 for (int j = i; j < frases.Count; j++)
                 {
                     double d = frases[j].F - frases[i].I;
-                    if (d > 90) break;
-                    if (d < 30) continue;
+                    if (d > p.Max) break;
+                    if (p.Ate is double ate && frases[j].F > ate + 0.05) break;
+                    if (d < p.Min) continue;
+                    if (p.Excluir.Any(e => Math.Min(e.F, frases[j].F) - Math.Max(e.I, frases[i].I) > 0)) continue;
                     var texto = string.Join(" ", frases.Skip(i).Take(j - i + 1).Select(x => x.T));
                     var ini = Sem(frases[i].T).TrimStart(' ', '-', '"', '“');
                     var tudo = " " + Sem(texto) + " ";
                     double nota = 0; var mot = new List<string>();
+                    if (radicais.Count > 0)
+                    {
+                        var achou = radicais.Where(rz => Regex.IsMatch(tudo, @"\b" + Regex.Escape(rz))).ToList();
+                        if (achou.Count == 0) continue;            // pediu assunto: só trechos que falam dele
+                        nota += 2 * achou.Count + Math.Min(2, achou.Sum(rz => Regex.Matches(tudo, @"\b" + Regex.Escape(rz)).Count) * 0.3);
+                        mot.Add("fala de " + string.Join(", ", achou.Select(rz => p.Palavras.FirstOrDefault(w => Sem(w).Trim().StartsWith(rz)) ?? rz)));
+                    }
                     if (abertura.Any(a => ini.StartsWith(a))) { nota += 2; mot.Add("começa chamando a atenção"); }
                     if (pendurado.Any(a => ini.StartsWith(a))) { nota -= 3; }
                     if (tudo.Contains("como eu disse") || tudo.Contains("como eu falei") || tudo.Contains("que eu falei")) nota -= 2;
@@ -288,15 +312,18 @@ namespace MiguelAngelusCast.Motor
                         var parte = en.Skip((int)frases[i].I).Take(Math.Max(1, (int)d)).Where(e => e > -60).ToList();
                         if (parte.Count > 0) { var ac = parte.Average() - mediana; if (ac > 1) { nota += Math.Min(2, ac / 2); mot.Add("fala com ênfase"); } }
                     }
-                    if (d >= 40 && d <= 70) nota += 1;
+                    // duração preferida: o meio da faixa pedida (de fábrica, 40–70 s)
+                    double alvo1 = p.Min + (p.Max - p.Min) * 0.17, alvo2 = p.Min + (p.Max - p.Min) * 0.67;
+                    if (d >= alvo1 && d <= alvo2) nota += 1;
                     todos.Add(new Candidato { I = frases[i].I, F = frases[j].F, Nota = Math.Round(nota, 1), Texto = texto, Motivo = string.Join(", ", mot) });
                 }
-            // os 5 melhores, sem trechos que se sobrepõem
+            }
+            // os melhores, sem trechos que se sobrepõem
             var esc = new List<Candidato>();
             foreach (var c in todos.OrderByDescending(c => c.Nota))
             {
                 if (esc.Any(e => Math.Min(e.F, c.F) - Math.Max(e.I, c.I) > 0)) continue;
-                esc.Add(c); if (esc.Count == 5) break;
+                esc.Add(c); if (esc.Count >= Math.Max(1, p.Quantos)) break;
             }
             return esc.OrderBy(c => c.I).ToList();
         }

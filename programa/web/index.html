@@ -471,7 +471,12 @@
       <div class="ctgrade">
         <div class="pn ct-lado">
           <!-- (0.1.26, backlog 18/19) vídeo do computador direto aqui: deitado = recorta no padre; já em pé (celular) = só ajusta -->
-          <details id="ctTrazer" class="pn" style="padding:8px 10px;margin-bottom:10px">
+          <!-- (0.1.27, backlog 21) seções que abrem e fecham (lembradas); ☑ marcar vários e 🗑 apagar -->
+          <div class="ct-marcar">
+            <button id="ctMarcarBtn" class="peq" title="Marcar várias homilias e cortes (deste computador e da nuvem) para apagar de uma vez">☑ Marcar para apagar</button>
+            <span id="ctMarcarBarra" hidden><button id="ctApagarMarcados" class="peq ct-perigo">🗑 Apagar marcados (0)</button> <button id="ctMarcarSair" class="peq">Cancelar</button></span>
+          </div>
+          <details id="ctTrazer" class="pn" data-sec="trazer" style="padding:8px 10px;margin:8px 0 0">
             <summary style="cursor:pointer;font-weight:600">➕ Trazer vídeo do computador…</summary>
             <div class="dica" style="display:grid;gap:6px;margin-top:6px">
               <span>Qualquer vídeo: a Missa baixada do YouTube Studio, um vídeo do OBS ou do celular. <b>Deitado</b>: o Cast faz a versão em pé seguindo o rosto do padre. <b>Já em pé</b> (celular): só ajusta o tamanho e as cores (HDR) e fica bem mais leve. Depois ele aparece abaixo, em "Homilias em pé", é transcrito e dá para cortar.</span>
@@ -484,14 +489,17 @@
               <span id="ctTrzEstado" style="color:var(--ac)"></span>
             </div>
           </details>
-          <div class="rot">Homilias em pé <button id="ctPasta" class="peq" style="float:right">Abrir os cortes</button></div>
-          <div id="ctVideos" class="ct-videos"></div>
-          <div id="ctModelo" class="dica" hidden>
-            Para transcrever e sugerir cortes, o Cast precisa do <b>modelo de fala</b> (Whisper, ~540 MB, baixado uma vez do Hugging Face; depois funciona sem internet e nada sai do computador).
-            <button id="ctBaixar" class="peq prim" style="margin-top:6px">Baixar o modelo de fala</button>
-          </div>
           <div id="ctEstado" class="dica" style="color:var(--ac);margin-top:8px;user-select:text;word-break:break-word"></div>
-          <div class="rot" style="margin-top:12px">Cortes prontos</div>
+          <details class="ct-sec" data-sec="hom" open>
+            <summary>Homilias em pé <span class="ct-n" id="ctNHom"></span><span class="dir"><button id="ctPasta" class="peq">Abrir os cortes</button></span></summary>
+            <div id="ctVideos" class="ct-videos"></div>
+            <div id="ctModelo" class="dica" hidden>
+              Para transcrever e sugerir cortes, o Cast precisa do <b>modelo de fala</b> (Whisper, ~540 MB, baixado uma vez do Hugging Face; depois funciona sem internet e nada sai do computador).
+              <button id="ctBaixar" class="peq prim" style="margin-top:6px">Baixar o modelo de fala</button>
+            </div>
+          </details>
+          <details class="ct-sec" data-sec="cor" open>
+            <summary>Cortes prontos <span class="ct-n" id="ctNCor"></span></summary>
           <div id="ctProntos" class="ct-videos"></div>
           <!-- (0.1.16) publicar um corte: YouTube (Short privado, pelo Cast) ou à mão (Instagram/Facebook pela Meta, YouTube Studio) -->
           <div id="ctPub" hidden><div class="pn" style="margin-top:8px;padding:10px;display:grid;gap:6px">
@@ -515,9 +523,11 @@
             <span class="dica">Só publique com a concordância do padre.</span>
           </div></div>
           <p class="dica" style="margin-top:10px">O padre precisa concordar com a publicação dos cortes. O recorte em pé mostra só o padre; a assembleia fica de fora.</p>
+          </details>
           <!-- (0.1.16) homilias e cortes na nuvem, para cortar em casa -->
-          <div class="rot" style="margin-top:14px">☁ Na nuvem
-            <span style="float:right"><button id="nhAtualizar" class="peq" title="Ler de novo o que está na nuvem">↻</button> <button id="nhAbrir" class="peq" title="Abre a pasta &quot;Cast Momentos&quot; no Google Drive (no navegador)">Abrir no Drive</button></span></div>
+          <details class="ct-sec" data-sec="nuvem">
+          <summary>☁ Na nuvem <span class="ct-n" id="ctNNuvem"></span>
+            <span class="dir"><button id="nhAtualizar" class="peq" title="Ler de novo o que está na nuvem">↻</button> <button id="nhAbrir" class="peq" title="Abre a pasta &quot;Cast Momentos&quot; no Google Drive (no navegador)">Abrir no Drive</button></span></summary>
           <div id="nhEspaco" class="dica"></div>
           <div style="height:8px;border-radius:4px;background:var(--bd,#444);overflow:hidden;margin:4px 0"><div id="nhBarra" style="height:100%;width:0;background:var(--ac)"></div></div>
           <div id="nhEstado" class="dica" style="color:var(--ac)"></div>
@@ -538,7 +548,20 @@
               </div>
             </div>
           </details>
+          </details>
         </div>
+        <!-- (0.1.27, backlog 21.1) 🗑 apagar: no computador vai para a Lixeira do Windows; na nuvem, para a lixeira do Drive (30 dias) -->
+        <dialog id="dlgApagar" class="ct-apagar">
+          <h3 style="margin:0 0 8px">🗑 Apagar</h3>
+          <div id="apLista" class="dica" style="max-height:180px;overflow:auto;margin-bottom:8px"></div>
+          <label class="ap-op"><input type="checkbox" id="apPc"> <span id="apPcTxt"></span></label>
+          <label class="ap-op"><input type="checkbox" id="apNuvem"> <span id="apNuvemTxt"></span></label>
+          <label class="ap-op" id="apJuntoL"><input type="checkbox" id="apJunto"> <span id="apJuntoTxt"></span></label>
+          <div class="linha" style="gap:8px;margin-top:12px;justify-content:flex-end">
+            <button id="apCancelar" class="peq">Cancelar</button>
+            <button id="apOk" class="peq ct-perigo">🗑 Apagar</button>
+          </div>
+        </dialog>
         <div class="pn ct-meio">
           <video id="ctVideo" controls playsinline preload="metadata"></video>
           <div class="ct-trecho">
@@ -583,6 +606,20 @@
         </div>
         <div class="pn ct-texto">
           <div class="rot">Sugestões de corte</div>
+          <!-- (0.1.27, backlog 21.2) pedir outros trechos: duração, assunto, só no trecho marcado; 👎 descarta -->
+          <div class="ct-mais dica" id="ctSugBarra">
+            <label>Duração <select id="ctSugDur" style="width:auto">
+              <option value="30-90">30 s a 1,5 min</option>
+              <option value="20-45">20 a 45 s</option>
+              <option value="30-60">30 s a 1 min</option>
+              <option value="60-90">1 a 1,5 min</option>
+              <option value="60-180">1 a 3 min (Reels)</option>
+            </select></label>
+            <input id="ctSugPal" placeholder="assunto: perdão, família…" title="Palavras separadas por vírgula: só entram trechos que falam delas (perdão também acha perdoar)" style="flex:1;min-width:150px">
+            <label title="Procura só dentro do trecho marcado (Início e Fim)"><input type="checkbox" id="ctSugDentro" style="width:auto;min-height:0;margin:0"> só no trecho marcado</label>
+            <button id="ctSugProcurar" class="peq prim" title="Nova lista de sugestões com a duração e o assunto escolhidos">🔎 Procurar</button>
+            <button id="ctSugMais" class="peq" title="Mais trechos, diferentes dos que já estão na lista">➕ Mais sugestões</button>
+          </div>
           <div id="ctCandidatos"></div>
           <div class="rot" style="margin-top:12px">Transcrição</div>
           <div id="ctFalas" class="ct-falas"><p class="dica">Escolha uma homilia à esquerda.</p></div>
@@ -1025,10 +1062,8 @@
         <div class="dica" id="ajGravarAutoInfo" style="margin-top:2px"></div>
         <label class="dica" style="display:flex;align-items:center;gap:6px;margin-top:4px" title="Depois da Missa (com a live e a gravação desligadas), o Cast faz uma cópia em pé (1080×1920) de cada momento gravado, recortada no padre e acompanhando o rosto dele. Tudo no próprio computador. Se a live ou a gravação começar, ele para e continua depois."><input type="checkbox" id="ajFazerEmPe" style="margin:0;width:auto" checked> 📱 Depois da Missa, fazer a <b>versão em pé</b> (Reels/Stories), recortada no padre</label>
         <div class="linha" style="align-items:center;margin-top:4px;flex-wrap:wrap">
-          <button id="btnEmPeArq" class="peq" title="Escolha qualquer vídeo gravado (ex.: a Missa baixada do YouTube Studio). Início e fim são opcionais: servem para pegar só a homilia">📱 Versão em pé de um vídeo…</button>
-          <label class="dica">trecho de <input id="emPeIni" placeholder="0:00:00" style="width:80px"></label>
-          <label class="dica">até <input id="emPeFim" placeholder="fim" style="width:80px"></label>
-          <label class="dica" title="Vídeos de fora (OBS, YouTube) às vezes vêm com a voz adiantada em relação à boca. Positivo = atrasa a voz; negativo = adianta. Os vídeos gravados pelo Cast já saem acertados pelo atraso de Ajustes › Som.">atraso do som <input id="emPeAtraso" type="number" step="50" value="0" style="width:80px"> ms</label>
+          <span class="dica">📱 A versão em pé de um vídeo do computador agora fica na aba ✂ Cortes (➕ Trazer vídeo do computador…).</span>
+          <button id="btnEmPeIr" class="peq" title="Abre a aba ✂ Cortes no ➕ Trazer vídeo do computador">Ir para ✂ Cortes</button>
           <button id="btnMomentos" class="peq">Abrir a pasta Momentos</button><span id="ajVertical" class="dica"></span>
         </div>
         <p class="dica" id="ajFfmpeg"></p>

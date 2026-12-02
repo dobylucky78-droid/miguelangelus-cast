@@ -462,6 +462,34 @@ namespace MiguelAngelusCast
                 if (p.ExitCode != 0 || !File.Exists(destino)) throw new Exception("o FFmpeg não conseguiu preparar o vídeo (detalhes no registro)");
             }
 
+            // ---------- (0.1.27, backlog 21.1) 🗑 apagar pela aba Cortes ----------
+            /// <summary>Manda para a lixeira do Drive (30 dias para recuperar) as homilias (com a transcrição) e os cortes
+            /// pedidos. Roda à parte do envio de fundo. fim(quantos vídeos, erro ou null).</summary>
+            public static void Apagar(IList<string> homilias, IList<string> cortes, Action<int, string> fim)
+            {
+                Task.Run(async () =>
+                {
+                    int n = 0; string erro = null;
+                    try
+                    {
+                        var r = await Ler(); if (r.Erro != null) throw new Exception(r.Erro);
+                        var bases = new HashSet<string>(homilias.Select(Base), StringComparer.OrdinalIgnoreCase);
+                        foreach (var a in r.Hom.Where(a => bases.Contains(Base(a.Nome))))
+                        {
+                            await Lixeira(a.Id);
+                            // marcado como "já enviado": a cópia deste computador (se ficou) não sobe de novo
+                            if (a.Nome.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)) { n++; if (Marca(a.Nome) == null) Marcar(a.Nome, "ok"); }
+                            Registro.Info("nuvem: para a lixeira (pedido na aba Cortes): " + a.Nome);
+                        }
+                        var cs = new HashSet<string>(cortes, StringComparer.OrdinalIgnoreCase);
+                        foreach (var a in r.Cor.Where(a => cs.Contains(a.Nome))) { await Lixeira(a.Id); n++; if (Marca("corte:" + a.Nome) == null) Marcar("corte:" + a.Nome, "ok"); Registro.Info("nuvem: corte para a lixeira (pedido na aba Cortes): " + a.Nome); }
+                        await Ler();
+                    }
+                    catch (Exception e) { erro = e.Message; Registro.Erro("nuvem: apagar", e); }
+                    fim?.Invoke(n, erro);
+                });
+            }
+
             // ---------- baixar em casa ----------
             public static void Baixar(string nome, bool corte, string pastaMomentos, Action mudou)
             {
