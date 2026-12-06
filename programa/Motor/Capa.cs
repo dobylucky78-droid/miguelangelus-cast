@@ -82,6 +82,8 @@ namespace MiguelAngelusCast.Motor
         public string MiguelEscolhida { get; set; } = "";
         public string YtPrivacidade { get; set; } = "public";   // (0.0.8) live criada pelo Cast: public | unlisted | private
         public string YtDescricao { get; set; } = "";
+        // (0.1.29) categoria da live criada pelo Cast ("" = a padrão do canal). 29 = Organizações sem fins lucrativos e ativismo
+        public string YtCategoria { get; set; } = "29";
         // (0.1.17) a cara da paróquia
         public string Fundo { get; set; } = "padrao";          // padrao | degrade | liso | tema | foto | pergaminho | linho | pedra | madeira
         public string Letras { get; set; } = "classica";       // ver Capa.Letras

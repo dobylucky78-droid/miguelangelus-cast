@@ -290,7 +290,7 @@ namespace MiguelAngelusCast
             {
                 tipo = "yt", msg, ocupado = ytOcupado, fase = ytFase, aoVivoCast = saida.AoVivo, planoB = ytPlanoB, temCliente = YouTube.TemCliente, conectado = YouTube.Conectado, canal = YouTube.Canal, erro = YouTube.Erro,
                 lives = YouTube.Lives.Select(L).ToList(), daHora = L(daHora), tituloPadrao = TituloLive(c), descricaoPadrao = DescricaoLive(c),
-                privacidade = c.YtPrivacidade, descricao = c.YtDescricao, quandoTxt = Capa.DataLonga(c.Quando) + ", " + Capa.Hora(c.Quando)
+                privacidade = c.YtPrivacidade, categoria = c.YtCategoria ?? "", categorias = YouTube.Categorias.Select(k => new { id = k.Key, nome = k.Value }), descricao = c.YtDescricao, quandoTxt = Capa.DataLonga(c.Quando) + ", " + Capa.Hora(c.Quando)
             });
         }
 
@@ -1338,17 +1338,18 @@ namespace MiguelAngelusCast
                         var c = JsonSerializer.Deserialize<CapaCfg>(JsonSerializer.Serialize(Capa.Cfg));
                         var pv = Txt("privacidade"); if (pv is "public" or "unlisted" or "private") c.YtPrivacidade = pv;
                         if (Txt("descricao") != null) c.YtDescricao = Txt("descricao");
+                        var cat = Txt("categoria"); if (cat != null && (cat == "" || YouTube.Categorias.ContainsKey(cat))) c.YtCategoria = cat;
                         Capa.Trocar(c, true); break;
                     }
                 case "ytCriar":
                     {
                         var c = Capa.Cfg; var titulo = Txt("titulo"); if (string.IsNullOrWhiteSpace(titulo)) titulo = TituloLive(c);
                         var desc = string.IsNullOrWhiteSpace(c.YtDescricao) ? DescricaoLive(c) : c.YtDescricao;
-                        var quando = c.Quando; var priv = c.YtPrivacidade;
+                        var quando = c.Quando; var priv = c.YtPrivacidade; var cat = c.YtCategoria ?? "";
                         byte[] jpg = null; try { jpg = Capa.Jpeg("capa", 1280, 720, c); } catch (Exception e) { Registro.Erro("miniatura do YouTube", e); }
                         YtTrabalho("Criando a live no YouTube…", async () =>
                         {
-                            var (live, servidor, chave, aviso) = await YouTube.Criar(titulo, desc, quando, priv, jpg);
+                            var (live, servidor, chave, aviso) = await YouTube.Criar(titulo, desc, quando, priv, jpg, cat);
                             Na(() =>
                             {   // o destino YouTube passa a usar a chave do Cast, ligada a esta live
                                 var dd = saida.Cfg.Destinos.FirstOrDefault(x => x.Tipo == "youtube");

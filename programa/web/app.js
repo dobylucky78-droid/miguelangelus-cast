@@ -1327,7 +1327,11 @@ $('#inYtR').addEventListener('click', e => {
   const b = e.target.closest('[data-yt]'); if (!b) return; const dh = YT.daHora;
   if (b.dataset.yt === 'novo') {
     $('#ytTitulo').value = YT.tituloPadrao; $('#ytDescricao').value = YT.descricao || ''; $('#ytDescricao').placeholder = YT.descricaoPadrao;
-    $('#ytPrivacidade').value = YT.privacidade || 'public'; $('#ytQuando').textContent = 'Começa ' + YT.quandoTxt + ' · capa como miniatura';
+    $('#ytPrivacidade').value = YT.privacidade || 'public';
+    // (0.1.29) categoria da live
+    const sc = $('#ytCategoria'); if (sc && YT.categorias && !sc.options.length) sc.innerHTML = '<option value="">a padrão do canal</option>' + YT.categorias.map(k => `<option value="${k.id}">${esc(k.nome)}</option>`).join('');
+    if (sc) sc.value = YT.categoria ?? '29';
+    $('#ytQuando').textContent = 'Começa ' + YT.quandoTxt + ' · capa como miniatura';
     $('#inYtCriar').hidden = false; $('#ytTitulo').focus();
   }
   else if (b.dataset.yt === 'link' && dh) enviar({ tipo: 'ytAbrir', url: dh.link });
@@ -1336,6 +1340,7 @@ $('#inYtR').addEventListener('click', e => {
 });
 $('#ytCancelar').onclick = () => $('#inYtCriar').hidden = true;
 $('#ytPrivacidade').onchange = () => enviar({ tipo: 'ytCfg', privacidade: $('#ytPrivacidade').value });
+$('#ytCategoria').onchange = () => enviar({ tipo: 'ytCfg', categoria: $('#ytCategoria').value });
 $('#ytDescricao').addEventListener('change', () => enviar({ tipo: 'ytCfg', descricao: $('#ytDescricao').value }));
 $('#ytCriarOk').onclick = () => {
   const t = $('#ytTitulo').value.trim(); if (!t) return $('#ytTitulo').focus();

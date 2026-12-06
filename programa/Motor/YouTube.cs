@@ -1,4 +1,4 @@
-// Conta do YouTube (0.0.8): cria a live agendada com a capa como miniatura, direto pela API do YouTube (Data API v3).
+﻿// Conta do YouTube (0.0.8): cria a live agendada com a capa como miniatura, direto pela API do YouTube (Data API v3).
 //  - Login: navegador do sistema + retorno em 127.0.0.1 (OAuth para apps de computador, com PKCE), igual ao Google Drive do MiguelAngelus.
 //  - O ID do cliente vem do JSON baixado do Google Cloud ("App para computador"); pode ser o mesmo projeto do MiguelAngelus,
 //    com a "YouTube Data API v3" ativada.
@@ -279,7 +279,14 @@ namespace MiguelAngelusCast.Motor
         static string Utc(DateTime local) => DateTime.SpecifyKind(local, DateTimeKind.Local).ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
 
         // Cria a live agendada, manda a miniatura e liga a chave do Cast. Devolve a live e (servidor, chave) para o destino YouTube.
-        public static async Task<(LiveYt live, string servidor, string chave, string aviso)> Criar(string titulo, string descricao, DateTime quando, string privacidade, byte[] miniaturaJpeg)
+        // (0.1.29) categorias que dá para escolher (ids do YouTube, iguais no Brasil); "" = deixa a padrão do canal
+        public static readonly Dictionary<string, string> Categorias = new Dictionary<string, string>
+        {
+            ["29"] = "Organizações sem fins lucrativos e ativismo", ["22"] = "Pessoas e blogs", ["27"] = "Educação",
+            ["10"] = "Música", ["24"] = "Entretenimento", ["25"] = "Notícias e política"
+        };
+
+        public static async Task<(LiveYt live, string servidor, string chave, string aviso)> Criar(string titulo, string descricao, DateTime quando, string privacidade, byte[] miniaturaJpeg, string categoria = "")
         {
             titulo = Limpar(titulo, 100); descricao = Limpar(descricao, 5000);
             if (titulo == "") throw new InvalidOperationException("falta o título");
@@ -294,6 +301,14 @@ namespace MiguelAngelusCast.Motor
             var live = new LiveYt { Id = (string)b["id"], Titulo = titulo, Inicio = quando, Privacidade = privacidade, Estado = "created", DoCast = true };
             Registro.Info("live criada no YouTube: " + live.Id + " · " + titulo);
             string aviso = null;
+            // (0.1.29) a live nasce na categoria padrão do canal (a API da live não tem categoria): troca pelo vídeo dela
+            if (!string.IsNullOrEmpty(categoria) && Categorias.ContainsKey(categoria))
+                try
+                {
+                    await Chamar(HttpMethod.Put, "videos?part=snippet", new { id = live.Id, snippet = new { title = titulo, description = descricao, categoryId = categoria } });
+                    Registro.Info($"categoria da live: {Categorias[categoria]} ({categoria})");
+                }
+                catch (Exception e) { aviso = "A live foi criada, mas a categoria não foi trocada: " + e.Message; Registro.Info("categoria: " + e.Message); }
             if (miniaturaJpeg != null)
                 try { await EnviarMiniatura(live.Id, miniaturaJpeg); }
                 catch (Exception e) { aviso = "A live foi criada, mas a miniatura não foi: " + e.Message; Registro.Info("miniatura: " + e.Message); }
