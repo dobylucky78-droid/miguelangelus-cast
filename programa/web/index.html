@@ -1043,12 +1043,17 @@
           <button id="btnTestarCod" class="peq">Testar codificadores</button>
           <span id="ajCodInfo" class="dica"></span>
         </div>
+        <div id="ajCompat" class="linha" style="align-items:center;gap:8px;margin-top:6px" hidden>
+          <span id="ajCompatTxt" class="dica" style="flex:1 1 360px"></span>
+          <button id="btnCompat" class="peq" hidden title="Baixa do GitHub do MiguelAngelus Cast o FFmpeg 8.1 (LGPL), que aceita o driver 570 em diante. O arquivo é conferido (SHA-256) e fica nos dados do Cast; só a NVIDIA usa.">⬇ Baixar codificador compatível</button>
+        </div>
         <div class="linha" style="margin-top:14px">
           <label class="c2" style="flex:1 1 360px">Pasta das gravações<input id="ajPasta" readonly></label>
           <button id="btnPasta" class="peq">Escolher…</button>
           <button id="btnAbrirPasta" class="peq">Abrir</button>
         </div>
         <label class="dica" style="display:flex;align-items:center;gap:6px;margin-top:6px" title="Os momentos marcados com 🎙 no Roteiro (a Homilia vem marcada) são gravados também num arquivo à parte, na subpasta Momentos. Usa o vídeo da live: não pesa no computador."><input type="checkbox" id="ajGravarMomentos" style="margin:0;width:auto" checked> 🎙 Gravar à parte os momentos marcados no Roteiro (a Homilia, para os cortes do Instagram), na subpasta <b>Momentos</b></label>
+        <label class="dica" style="display:flex;align-items:center;gap:6px;margin:4px 0 0 22px" title="Para Missas sem transmissão e sem ninguém no Cast: com o Cast aberto, fora do ar e seguindo o MiguelAngelus (Roteiro › Seguir o telão), quando o telão entra num momento marcado com 🎙 o Cast grava sozinho o que estiver no Programa. Fecha quando o telão fica 20 s em outro momento (ou o MiguelAngelus para de responder por 1 min). Com a live no ar continua como antes: quem manda é a Transição."><input type="checkbox" id="ajMomentosTelao" style="margin:0;width:auto"> 📺 Mesmo sem transmissão: gravar o momento marcado sozinho, seguindo o telão do MiguelAngelus</label>
         <div class="linha" style="align-items:center;margin-top:6px;flex-wrap:wrap;gap:6px">
           <label class="dica" for="ajGravarAuto" title="A gravação da Missa inteira no computador pode ligar sozinha. Só uma das formas vale. Nunca liga a transmissão. Pela câmera ou pelo horário, só perto do horário da celebração (o da capa: da agenda do MiguelAngelus ou o posto na capa) e uma vez por celebração: se você parar, não liga de novo. Para junto com a live; sem live, para quando o Encerramento fica 1 min no ar (ou 3 h depois do horário).">⏺ Gravar a Missa inteira no computador sozinho:</label>
           <select id="ajGravarAuto" style="width:auto">

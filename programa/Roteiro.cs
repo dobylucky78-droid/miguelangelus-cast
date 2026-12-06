@@ -1,4 +1,4 @@
-// Roteiro da celebração: perfis (listas de momentos) e o "Próximo momento" do Ao vivo.
+﻿// Roteiro da celebração: perfis (listas de momentos) e o "Próximo momento" do Ao vivo.
 // Cada momento põe uma cena no programa e, conforme o tipo, mexe na câmera:
 //   sem    = só a cena (tela de espera, capa, telão…)
 //   fixo   = leva a câmera a uma posição pronta e põe a cena
@@ -271,6 +271,8 @@ namespace MiguelAngelusCast
         public int TelaoMomento { get; private set; } = -1;
         public DateTime TelaoDesde { get; private set; } = DateTime.MinValue;
         public DateTime AgoraDesde { get; private set; } = DateTime.MinValue;
+        // (MAT-0037) a última vez que o telão do MiguelAngelus respondeu com algo no ar (para saber se ele sumiu)
+        public DateTime TelaoVisto { get; private set; } = DateTime.MinValue;
 
         static readonly Dictionary<string, string[]> sinonimos = new Dictionary<string, string[]>
         {
@@ -325,6 +327,7 @@ namespace MiguelAngelusCast
         {
             var a = Miguel.AoVivo;
             if (a == null) { var t = Miguel.ErroAoVivo != "" ? "⚠ " + Miguel.ErroAoVivo : "procurando o MiguelAngelus…"; if (t != SeguirTexto) { SeguirTexto = t; Avisar(); } return; }
+            if (Miguel.ErroAoVivo == "") TelaoVisto = DateTime.Now;
             if (Miguel.SeqAoVivo == seqVisto) return;
             seqVisto = Miguel.SeqAoVivo;
             if (a.VivoIdx < 0 || a.VivoIdx >= a.Itens.Count) { SeguirTexto = "MiguelAngelus: nada no telão" + (a.Roteiro != "" ? " · " + a.Roteiro : ""); Avisar(); return; }

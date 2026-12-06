@@ -487,6 +487,12 @@ namespace MiguelAngelusCast
 
         static string PastaBotoes => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "MiguelAngelus Cast - botões");
 
+        // (MAT-0038) codificador compatível para NVIDIA antiga: oferecer? baixando? em uso?
+        static object EstadoCompat() => new
+        {
+            oferecer = FfmpegCompat.Oferecer, tem = FfmpegCompat.Tem, emUso = Transmissor.NvencCompat,
+            baixando = FfmpegCompat.Baixando, estado = FfmpegCompat.Estado, resumo = FfmpegCompat.Resumo(), mb = FfmpegCompat.MB
+        };
         void EnviarBotoes(string msg) => Enviar(new
         {
             tipo = "botoes", porta = Controle.Porta, chave = Controle.Chave, erro = Controle.Erro, msg, pasta = PastaBotoes,
@@ -740,6 +746,13 @@ namespace MiguelAngelusCast
         int parteMomento = -1; DateTime pararParteEm = DateTime.MaxValue;
         void GravacaoDoMomento()
         {
+            // (MAT-0037) fora do ar e com o telão do MiguelAngelus respondendo: quem manda é o telão, não a Transição
+            bool telaoOk = roteiro.Seguir && (DateTime.Now - roteiro.TelaoVisto).TotalSeconds < 60;
+            if (saida.Cfg.MomentosPeloTelao && saida.GravarMomentos && !saida.AoVivo && (telaoOk || parteDoTelao))
+            {
+                GravacaoPeloTelao(telaoOk); VersaoEmPe(); return;
+            }
+            if (parteDoTelao) parteDoTelao = false;   // a live entrou: o roteiro do Cast volta a mandar (fecha ou continua pelo momento no ar)
             int i = roteiro.Agora;
             var m = i >= 0 && i < roteiro.Lista.Count ? roteiro.Lista[i] : null;
             // (0.1.23) grava mesmo sem live nem gravação (plano B pelo OBS, Missa só gravada…)
@@ -773,6 +786,39 @@ namespace MiguelAngelusCast
             VersaoEmPe();
         }
         DateTime tentouParte;
+
+        // (MAT-0037) gravar o momento marcado sozinho, sem transmissão e sem ninguém apertando Transição: o telão do
+        // MiguelAngelus entra no momento → começa o arquivo à parte com o que estiver no Programa; o telão fica 20 s
+        // seguidos em outro momento (um slide trocado sem querer não corta) ou o MiguelAngelus some por 1 min → fecha.
+        bool parteDoTelao;
+        void GravacaoPeloTelao(bool telaoOk)
+        {
+            int t = roteiro.TelaoMomento;
+            var m = telaoOk && t >= 0 && t < roteiro.Lista.Count ? roteiro.Lista[t] : null;
+            if (m != null && m.GravaAParte)
+            {
+                pararParteEm = DateTime.MaxValue;
+                if (parteMomento == t && saida.ParteNome != null) return;
+                if (parteMomento == t && saida.ParteNome == null && DateTime.Now < tentouParte.AddSeconds(10)) return;   // não insiste a cada tique
+                parteMomento = t; tentouParte = DateTime.Now; parteDoTelao = true;
+                bool noMeio = (DateTime.Now - roteiro.TelaoDesde).TotalSeconds > 60;   // o Cast abriu com o momento já no telão
+                var e = saida.GravarParte(noMeio ? m.Nome + " (começou no meio)" : m.Nome);
+                Registro.Info(e == null ? $"momento \"{m.Nome}\" gravando sozinho pelo telão (sem transmissão)" : $"momento \"{m.Nome}\" pelo telão não gravou: {e}");
+                roteiro.AvisoExtra(e == null ? $"🎙 Gravando \"{m.Nome}\" sozinho, seguindo o telão (sem transmissão)" + (noMeio ? " — começou no meio." : ".") : $"🎙 Não deu para gravar \"{m.Nome}\" à parte: {e}.");
+                return;
+            }
+            if (saida.ParteNome == null) { parteMomento = -1; parteDoTelao = false; return; }
+            // gravando: só fecha com o telão firme em outro momento, ou sem telão
+            bool outro = telaoOk && t >= 0 && t != parteMomento && (DateTime.Now - roteiro.TelaoDesde).TotalSeconds >= 20;
+            bool sumiu = !telaoOk;
+            if (outro || sumiu)
+            {
+                var nome = saida.ParteNome; parteMomento = -1; parteDoTelao = false; pararParteEm = DateTime.MaxValue;
+                saida.GravarParte(null);
+                Registro.Info($"momento \"{nome}\" pelo telão: fechado ({(sumiu ? "o MiguelAngelus parou de responder" : "o telão passou para outro momento")})");
+                roteiro.AvisoExtra(sumiu ? $"🎙 \"{nome}\" gravado à parte (o MiguelAngelus parou de responder)." : $"🎙 \"{nome}\" gravado à parte.");
+            }
+        }
 
         // (0.1.15) etapa 2: depois da Missa (live e gravação desligadas), a versão em pé dos momentos gravados à parte.
         // Se a live ou a gravação começar, para na hora e continua depois.
@@ -1006,6 +1052,7 @@ namespace MiguelAngelusCast
                 }
                 catch { }
                 Item("Programa de transmissão (FFmpeg)", File.Exists(Transmissor.Ffmpeg) ? "ok" : "erro", File.Exists(Transmissor.Ffmpeg) ? "instalado" : "faltando na pasta do Cast");
+                if (FfmpegCompat.Oferecer) Item("Placa NVIDIA", "aviso", (FfmpegCompat.PlacaNvidia()?.Nome ?? "A placa NVIDIA") + " no último driver: baixe o codificador compatível em Ajustes › Transmissão");
                 var semCena = lista.Count(x => x.Tipo != "video" && (string.IsNullOrEmpty(x.Cena) || !retrato.ContainsKey(x.Cena)));
                 var semVideo = lista.Count(x => x.Tipo == "video" && !File.Exists(x.Video));
                 Item("Roteiro", semCena + semVideo == 0 ? "ok" : "aviso", (perfil?.Nome ?? "") + " · " + lista.Count + " momentos" + (semCena > 0 ? " · " + semCena + " sem cena" : "") + (semVideo > 0 ? " · " + semVideo + " vídeo(s) não encontrados" : ""));
@@ -1675,6 +1722,7 @@ namespace MiguelAngelusCast
                         if (fb.ShowDialog(this) == DialogResult.OK) { saida.Cfg.PastaGravacao = fb.SelectedPath; saida.Salvar(); EnviarSaidaCfg(); }
                     break;
                 case "gravarMomentos": saida.GravarMomentos = Sim("on"); break;
+                case "momentosPeloTelao": saida.Cfg.MomentosPeloTelao = Sim("on"); saida.Salvar(); Registro.Info("gravar momentos pelo telão (sem transmissão): " + (saida.Cfg.MomentosPeloTelao ? "ligado" : "desligado")); break;
                 case "gravarComLive": saida.GravarComLive = Sim("on"); break;
                 // (0.1.19) nunca / com a live / 1ª câmera no Programa / horário (com os minutos de antecedência)
                 case "gravarAuto":
@@ -1992,8 +2040,22 @@ namespace MiguelAngelusCast
                     {
                         var ok = Transmissor.OrdemCodificadores.Where(Transmissor.Testar).ToList();
                         var motivos = Transmissor.MotivoFalha.ToDictionary(k => k.Key, k => k.Value);
-                        Na(() => Enviar(new { tipo = "codificadores", lista = ok, motivos }));
+                        Na(() => Enviar(new { tipo = "codificadores", lista = ok, motivos, compat = EstadoCompat() }));
                     });
+                    break;
+                case "compatBaixar":                                                   // (MAT-0038) só depois de a pessoa confirmar no Ajustes
+                    Registro.Info("pedido: baixar o FFmpeg compatível para a NVIDIA");
+                    FfmpegCompat.Baixar(
+                        () => Na(() => Enviar(new { tipo = "compatEstado", compat = EstadoCompat() })),
+                        () =>
+                        {
+                            // o automático escolhe de novo (a NVIDIA vem antes do OpenH264) e o Ajustes testa tudo outra vez
+                            if (saida.Cfg.Codificador == "auto") { saida.Cfg.CodificadorDetectado = null; saida.Salvar(); }
+                            var ok = Transmissor.OrdemCodificadores.Where(Transmissor.Testar).ToList();
+                            FfmpegCompat.Estado = ok.Contains("h264_nvenc") ? "✔ a NVIDIA funciona com o codificador compatível" : "o codificador compatível foi baixado, mas a NVIDIA não abriu (detalhes no registro)";
+                            var motivos = Transmissor.MotivoFalha.ToDictionary(k => k.Key, k => k.Value);
+                            Na(() => Enviar(new { tipo = "codificadores", lista = ok, motivos, compat = EstadoCompat() }));
+                        });
                     break;
                 case "botoesPedir": EnviarBotoes(null); break;
                 case "celPedir": EnviarCelular(); break;                                 // (0.1.20)

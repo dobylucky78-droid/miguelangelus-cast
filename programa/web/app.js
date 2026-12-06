@@ -122,8 +122,9 @@ if (NO_APP) {
       // (0.1.23) e por que os da placa não funcionaram (ex.: driver da NVIDIA velho)
       const falhas = Object.entries(m.motivos || {}).filter(([c]) => /qsv|nvenc|amf/.test(c) && !/não há placa/.test(m.motivos[c])).map(([c, t]) => nomeCod(c) + ': ' + t);
       $('#ajCodInfo').textContent = (m.lista.length ? 'Funcionam aqui: ' + m.lista.map(nomeCod).join(', ') : 'Nenhum codificador funcionou.') + (falhas.length ? ' · Não funcionou: ' + falhas.join(' · ') : '');
-      renderCod();
+      renderCod(); renderCompat(m.compat);
     }
+    else if (m.tipo === 'compatEstado') renderCompat(m.compat);
     else if (m.tipo === 'aviso') { $('#avisoSaida').textContent = m.texto; setTimeout(() => $('#avisoSaida').textContent = '', 12000); }
   });
   enviar({ tipo: 'pronto' }); enviar({ tipo: 'rotPedir' }); enviar({ tipo: 'camPedir' }); enviar({ tipo: 'rtPessoas' });
@@ -418,6 +419,8 @@ function renderSaida(m) {
     || '<span class="dica">Nenhum destino ligado (Ajustes › Transmissão)</span>';
   $('#saidaInfo').textContent = (m.aoVivo || m.gravando) ? [nomeCod(m.codificador), m.kbps + ' kbps', m.perdidos ? m.perdidos + ' quadros perdidos' : '', m.gravando ? m.arquivo : '', m.parte ? `🎙 ${m.parte} à parte ${m.tempoParte}` : '', m.erro].filter(Boolean).join(' · ') : '';
   if (document.activeElement !== $('#ajGravarMomentos')) $('#ajGravarMomentos').checked = m.gravarMomentos !== false;
+  if (document.activeElement !== $('#ajMomentosTelao')) $('#ajMomentosTelao').checked = !!m.momentosPeloTelao;
+  $('#ajMomentosTelao').disabled = m.gravarMomentos === false;
   // (0.1.19) gravação automática: nunca / com a live / 1ª câmera / horário
   const modoGA = m.gravarAuto != null ? m.gravarAuto : (m.gravarComLive ? 'live' : '');
   if (document.activeElement !== $('#ajGravarAuto')) $('#ajGravarAuto').value = modoGA;
@@ -486,9 +489,24 @@ $('#ajDestinos').addEventListener('change', e => {
 $('#ajKbps').onchange = $('#ajCod').onchange = $('#ajAltura').onchange = () => enviar({ tipo: 'salvarSaida', kbps: +$('#ajKbps').value, codificador: $('#ajCod').value, altura: +$('#ajAltura').value });
 $('#ajQualAuto').onchange = e => enviar({ tipo: 'qualidadeAuto', on: e.target.checked });   // (0.1.23)
 $('#btnTestarCod').onclick = () => { $('#ajCodInfo').textContent = 'testando…'; enviar({ tipo: 'testarCodificadores' }); };
+// (MAT-0038) NVIDIA antiga no último driver: oferece o FFmpeg compatível (pergunta antes de baixar)
+function renderCompat(c) {
+  if (!c) return;
+  const txt = c.baixando || c.estado ? (c.estado || 'baixando…') : c.resumo;
+  $('#ajCompat').hidden = !txt;
+  $('#ajCompatTxt').textContent = txt || '';
+  $('#btnCompat').hidden = !(c.oferecer && !c.baixando);
+}
+$('#btnCompat').onclick = () => {
+  if (!confirm('A placa NVIDIA deste computador já está no último driver que a NVIDIA lança para ela, e o FFmpeg do Cast pede um driver mais novo.\n\n' +
+    'Baixar o codificador compatível (FFmpeg 8.1, cerca de 78 MB) do GitHub do MiguelAngelus Cast?\n\nO arquivo é conferido antes de usar e só a NVIDIA passa a usá-lo.')) return;
+  $('#btnCompat').hidden = true; $('#ajCompat').hidden = false; $('#ajCompatTxt').textContent = 'começando o download…';
+  enviar({ tipo: 'compatBaixar' });
+};
 $('#btnPasta').onclick = () => enviar({ tipo: 'escolherPasta' });
 $('#btnAbrirPasta').onclick = () => enviar({ tipo: 'abrirPasta' });
 $('#ajGravarMomentos').onchange = e => enviar({ tipo: 'gravarMomentos', on: e.target.checked });
+$('#ajMomentosTelao').onchange = e => enviar({ tipo: 'momentosPeloTelao', on: e.target.checked });   // (MAT-0037)
 $('#ajGravarAuto').onchange = e => enviar({ tipo: 'gravarAuto', modo: e.target.value });
 $('#ajGravarAntes').onchange = e => { const v = Math.max(0, Math.min(60, Math.round(+e.target.value || 0))); enviar({ tipo: 'gravarAuto', antes: v }); };
 $('#ajFazerEmPe').onchange = e => enviar({ tipo: 'fazerEmPe', on: e.target.checked });

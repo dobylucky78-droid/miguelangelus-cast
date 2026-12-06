@@ -33,7 +33,9 @@ namespace MiguelAngelusCast.Motor
         public string CodificadorDetectado { get; set; }
         public string PastaGravacao { get; set; }
         public bool GravarMomentos { get; set; } = true;   // (0.1.15) grava à parte os momentos marcados (a Homilia vem marcada)
-        public bool FazerEmPe { get; set; } = true;        // (0.1.15) depois da Missa, faz a versão em pé (9:16) dos momentos gravados
+        // (MAT-0037) fora do ar, grava sozinho o momento marcado seguindo o telão do MiguelAngelus (sem operador no Cast)
+        public bool MomentosPeloTelao { get; set; }
+        public bool FazerEmPe { get; set; } = true;       // (0.1.15) depois da Missa, faz a versão em pé (9:16) dos momentos gravados
         public bool GravarComLive { get; set; }            // (0.1.18) grava a Missa inteira junto com a transmissão (começa e para com ela)
         // (0.1.19) backlog 9.2: escolha única de quando a gravação da Missa inteira liga sozinha:
         //   "" nunca (de fábrica) | "live" junto com a transmissão (= GravarComLive) | "camera" quando a 1ª câmera entra no
@@ -258,11 +260,11 @@ namespace MiguelAngelusCast.Motor
                        $"-map 0:v -map 1:a {ArgsEscala()}{ArgsVideo(c, Cfg.Kbps)} -g {Qps * 2} -keyint_min {Qps * 2} " +
                        $"-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv " +
                        $"-c:a aac -b:a {Cfg.KbpsAudio}k -ar 48000 -bsf:v h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0,dump_extra -f mpegts -flush_packets 1 pipe:1";
-            cod = new Process { StartInfo = new ProcessStartInfo(Ffmpeg, args) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true } };
+            cod = new Process { StartInfo = new ProcessStartInfo(FfmpegDe(c), args) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true } };
             cod.Start();
             try { cod.PriorityClass = ProcessPriorityClass.AboveNormal; } catch { }
             codRodando = true;
-            Registro.Info($"codificador: {c} {Cfg.Kbps} kbps {ResolucaoSaida} {Qps} q/s");
+            Registro.Info($"codificador: {c} {Cfg.Kbps} kbps {ResolucaoSaida} {Qps} q/s" + (FfmpegDe(c) != Ffmpeg ? " (FFmpeg compatível)" : ""));
             relogioCod = Stopwatch.StartNew();
             escritor = new Thread(Escrever) { IsBackground = true, Name = "cod escrita", Priority = ThreadPriority.AboveNormal }; escritor.Start();
             escritorAudio = new Thread(EscreverAudio) { IsBackground = true, Name = "cod audio", Priority = ThreadPriority.AboveNormal }; escritorAudio.Start();
@@ -295,7 +297,12 @@ namespace MiguelAngelusCast.Motor
         public static readonly string[] OrdemCodificadores = { "h264_qsv", "h264_nvenc", "h264_amf", "libopenh264", "h264_mf" };
         string EscolherCodificador()
         {
-            if (Cfg.Codificador != "auto") return Cfg.Codificador;
+            if (Cfg.Codificador != "auto")
+            {
+                // (MAT-0038) NVIDIA escolhida à mão: descobre se ela vai pelo FFmpeg compatível
+                if (Cfg.Codificador == "h264_nvenc" && FfmpegCompat.Tem && !NvencCompat) Testar("h264_nvenc");
+                return Cfg.Codificador;
+            }
             if (Cfg.CodificadorDetectado == "h264_mf") { Registro.Info("codificador: o do Windows estava guardado; escolhendo de novo (0.1.21)"); Cfg.CodificadorDetectado = null; }
             if (!string.IsNullOrEmpty(Cfg.CodificadorDetectado) && Testar(Cfg.CodificadorDetectado)) return Cfg.CodificadorDetectado;
             foreach (var c in OrdemCodificadores)
@@ -304,18 +311,45 @@ namespace MiguelAngelusCast.Motor
         }
         // (0.1.23) por que um codificador não funcionou (ex.: NVIDIA com driver antigo para este FFmpeg) — vai para o registro e para o Ajustes
         public static readonly ConcurrentDictionary<string, string> MotivoFalha = new ConcurrentDictionary<string, string>();
+        // (MAT-0038) a NVIDIA foi recusada pelo FFmpeg do Cast por versão do driver / está indo pelo FFmpeg compatível
+        public static volatile bool NvencPorDriver, NvencCompat;
+        // o FFmpeg que abre o codificador: o compatível só para a NVIDIA, quando foi ele que funcionou
+        static string FfmpegDe(string c) => c == "h264_nvenc" && NvencCompat && FfmpegCompat.Tem ? FfmpegCompat.Exe : Ffmpeg;
+        static bool TestarCom(string exe, string c, out string linha)
+        {
+            using var p = Process.Start(new ProcessStartInfo(exe, $"-hide_banner -loglevel error -f lavfi -i color=size=640x360:rate=30 -t 0.5 {ArgsVideo(c, 1000)} -f null -") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true });
+            var err = p.StandardError.ReadToEnd();
+            bool ok = p.WaitForExit(8000) && p.ExitCode == 0;
+            linha = ok ? "" : err.Split('\n').Select(l => Regex.Replace(l, @"^\[[^\]]*\]\s*", "").Trim()).FirstOrDefault(l => l.Length > 0) ?? "não abriu";
+            return ok;
+        }
         public static bool Testar(string c)
         {
             try
             {
-                using var p = Process.Start(new ProcessStartInfo(Ffmpeg, $"-hide_banner -loglevel error -f lavfi -i color=size=640x360:rate=30 -t 0.5 {ArgsVideo(c, 1000)} -f null -") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true });
-                var err = p.StandardError.ReadToEnd();
-                bool ok = p.WaitForExit(8000) && p.ExitCode == 0;
+                bool ok = TestarCom(Ffmpeg, c, out var linha);
+                if (c == "h264_nvenc")
+                {
+                    NvencCompat = false;
+                    if (ok) NvencPorDriver = false;
+                    else if (linha.Contains("API version") || linha.Contains("Driver does not support"))
+                    {
+                        NvencPorDriver = true;
+                        if (FfmpegCompat.Tem)
+                        {
+                            if (TestarCom(FfmpegCompat.Exe, c, out var l2)) { ok = true; NvencCompat = true; Registro.Info("NVIDIA: usando o FFmpeg compatível (o do Cast pede driver mais novo)"); }
+                            else Registro.Info("NVIDIA: o FFmpeg compatível também não abriu: " + l2);
+                        }
+                    }
+                }
                 if (ok) MotivoFalha.TryRemove(c, out _);
                 else
                 {
-                    var linha = err.Split('\n').Select(l => Regex.Replace(l, @"^\[[^\]]*\]\s*", "").Trim()).FirstOrDefault(l => l.Length > 0) ?? "não abriu";
+                    var placa = c == "h264_nvenc" ? FfmpegCompat.PlacaNvidia() : null;
                     var motivo = linha.Contains("nvcuda") || linha.Contains("No NVENC capable") || linha.Contains("No capable devices") ? "não há placa NVIDIA neste computador"
+                               : (linha.Contains("API version") || linha.Contains("Driver does not support")) && placa?.Antiga == true
+                                   ? (FfmpegCompat.Tem ? $"a {placa.Nome} não abriu nem com o codificador compatível (detalhes no registro)"
+                                                       : $"a {placa.Nome} já está no último driver da NVIDIA ({placa.Driver}) e este FFmpeg pede o 610 — baixe o codificador compatível aqui no Ajustes")
                                : linha.Contains("API version") || linha.Contains("Driver does not support") ? "o driver da NVIDIA está velho para este FFmpeg — atualize o driver (o OBS usa o dele e funciona)"
                                : linha;
                     if (!MotivoFalha.TryGetValue(c, out var antes) || antes != motivo) Registro.Info($"codificador {c} não funcionou: {linha}");
@@ -504,7 +538,7 @@ namespace MiguelAngelusCast.Motor
                     }),
                     gravacao = rets.TryGetValue("gravacao", out var g) ? g.Estado : "",
                     parte = ParteNome ?? "", tempoParte = relParte == null ? "" : relParte.Elapsed.ToString(@"hh\:mm\:ss"),
-                    arquivoParte = ParteNome != null ? Path.GetFileName(arquivoParte) : "", gravarMomentos = Cfg.GravarMomentos, gravarComLive = Cfg.GravarAuto == "live", gravarAuto = Cfg.GravarAuto ?? "", gravarAntes = Cfg.GravarAntesMin, gravandoSozinho = Gravando && gravouSozinho, fazerEmPe = Cfg.FazerEmPe, vertical = Vertical.Estado, ocupado = Vertical.Rodando || Cortes.Rodando, nuvemCortes = Nuvem.Homilias.Estado, nuvemRodando = Nuvem.Homilias.Rodando
+                    arquivoParte = ParteNome != null ? Path.GetFileName(arquivoParte) : "", gravarMomentos = Cfg.GravarMomentos, momentosPeloTelao = Cfg.MomentosPeloTelao, gravarComLive = Cfg.GravarAuto == "live", gravarAuto = Cfg.GravarAuto ?? "", gravarAntes = Cfg.GravarAntesMin, gravandoSozinho = Gravando && gravouSozinho, fazerEmPe = Cfg.FazerEmPe, vertical = Vertical.Estado, ocupado = Vertical.Rodando || Cortes.Rodando, nuvemCortes = Nuvem.Homilias.Estado, nuvemRodando = Nuvem.Homilias.Rodando
                 };
             }
         }
