@@ -30,6 +30,9 @@ namespace MiguelAngelusCast.Motor
         public int AuxLive { get; set; } = 0;               // 1-based; 0 = o Cast sugere (nome LIVE/TRANSMISSÃO ou a aux que sai no USB)
         public double AuxLiveAlvoDb { get; set; } = -12;    // pico desejado do som que chega da mesa (dBFS)
         public double AuxLiveLimiteDb { get; set; } = 10;
+        // (0.1.30, MAT-0040) o automático SOBE no máximo isto acima do ponto de partida (baixar continua até o Limite).
+        // Missa de 06/12/2026: subia até +10 dB nos trechos baixos e, quando o coral entrava, o som estourava (fritando).
+        public double AuxLiveSobeMaxDb { get; set; } = 4;
         // (0.1.22) acabamento no Cast (Acabamento.cs): corte de graves, equalização automática lenta, compressor suave
         public bool Acabamento { get; set; } = false;
         public bool AcabGraves { get; set; } = true;

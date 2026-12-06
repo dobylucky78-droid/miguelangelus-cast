@@ -3,10 +3,15 @@
 // escolhida como "aux da live", para o som chegar numa faixa boa: picos perto de −12 dBFS.
 //   estourando (pico ≥ −1 dBFS)      → baixa 2 dB (no máximo 1 vez por segundo)
 //   quente (pico em 3 s > alvo + 5)   → baixa 1 dB (no máximo 1 vez a cada 2 s)
-//   baixo (som de verdade, picos em 8 s < alvo − 6) → sobe 0,5 dB (no máximo 1 vez a cada 4 s; nunca logo depois de baixar)
-//   muito baixo (picos em 8 s < alvo − 14)          → sobe 1 dB (no máximo 1 vez a cada 3 s)
+//   baixo / muito baixo → sobe 0,5 dB, devagar (ver 0.1.30 abaixo)
 //   silêncio                          → não sobe nada
-// Nunca passa de ±Limite dB do ponto de partida. Se alguém mexer no fader na mesa, o Cast respeita: aquele
+// (0.1.30, MAT-0040) Missa de 06/12/2026: nos trechos baixos (pausas, fala baixa) subia +1 dB a cada 3 s até +10 dB e,
+// quando o coral entrava, o som estourava antes de dar tempo de baixar ("fritando"). Agora:
+//   - só SOBE com som contínuo nos últimos 20 s (não em pausas) e se nada passou de alvo − 3 nesses 20 s;
+//   - sobe 0,5 dB por vez: no máximo a cada 6 s (muito baixo) ou 10 s (baixo); nunca nos 30 s depois de baixar;
+//   - sobe no máximo AuxLiveSobeMaxDb (4 dB) acima do ponto de partida; baixar continua até o Limite;
+//   - baixa ANTES de estourar: pico ≥ −3 dBFS → −3 dB na hora; pico ≥ alvo + 5 → −1 dB a cada 1 s.
+// Nunca passa de −Limite / +SobeMax dB do ponto de partida. Se alguém mexer no fader na mesa, o Cast respeita: aquele
 // vira o novo ponto de partida e o automático espera 20 s. Modo "simular" só registra o que faria.
 using System;
 using System.Collections.Generic;
@@ -79,7 +84,7 @@ namespace MiguelAngelusCast.Motor
         {
             var (pico, media) = som.NivelEntrada();
             var agora = DateTime.Now;
-            lock (trava) { hist.Enqueue((agora, pico, media)); while (hist.Count > 0 && (agora - hist.Peek().t).TotalSeconds > 10) hist.Dequeue(); }
+            lock (trava) { hist.Enqueue((agora, pico, media)); while (hist.Count > 0 && (agora - hist.Peek().t).TotalSeconds > 30) hist.Dequeue(); }
 
             var modo = Modo;
             if (modo != modoAntes) { if (modoAntes != "") Registro.Info($"aux da live: modo {modoAntes} → {modo}"); modoAntes = modo; Zerar(); }
@@ -131,7 +136,8 @@ namespace MiguelAngelusCast.Motor
             double atual = modo == "simular" ? simDb : realDb;
             AtualDb = atual;
             double lim = Math.Clamp(som.Cfg.AuxLiveLimiteDb, 3, 20), alvo = Math.Clamp(som.Cfg.AuxLiveAlvoDb, -24, -6);
-            double min = Math.Max(PartidaDb.Value - lim, FaderUi.MinDb), max = Math.Min(PartidaDb.Value + lim, FaderUi.MaxDb);
+            double sobe = Math.Clamp(som.Cfg.AuxLiveSobeMaxDb, 1, lim);
+            double min = Math.Max(PartidaDb.Value - lim, FaderUi.MinDb), max = Math.Min(PartidaDb.Value + sobe, FaderUi.MaxDb);
             string onde = Onde(atual, modo);
 
             if (Travado) { Situacao = onde + " · travado"; return; }
@@ -142,15 +148,21 @@ namespace MiguelAngelusCast.Motor
             double comp = atual - realDb;
             (DateTime t, double pico, double media)[] h; lock (trava) h = hist.ToArray();
             double Pico(double seg) { var x = h.Where(v => (agora - v.t).TotalSeconds <= seg).Select(v => v.pico).DefaultIfEmpty(-120).Max(); return x + comp; }
-            bool cheio = h.Length > 0 && (agora - h[0].t).TotalSeconds >= 7.5;
-            bool somDeVerdade = h.Where(v => (agora - v.t).TotalSeconds <= 8).Select(v => v.media).DefaultIfEmpty(-120).Max() + comp > -50;
+            bool cheio = h.Length > 0 && (agora - h[0].t).TotalSeconds >= 19.5;
+            // (0.1.30) som contínuo: em pelo menos 70 % das medidas dos últimos 20 s a média passou de −45 dBFS (pausa não conta)
+            var ult20 = h.Where(v => (agora - v.t).TotalSeconds <= 20).ToArray();
+            bool continuo = ult20.Length > 0 && ult20.Count(v => v.media + comp > -45) >= ult20.Length * 0.7;
 
             double delta = 0; string motivo = "";
-            double p1 = Pico(1), p3 = Pico(3), p8 = Pico(8);
-            if (p1 >= -1.0 && (agora - ultimaBaixa).TotalSeconds >= 1) { delta = -2; motivo = $"estourando (pico {p1:0.0} dBFS)"; }
-            else if (p3 > alvo + 5 && (agora - ultimaBaixa).TotalSeconds >= 2) { delta = -1; motivo = $"alto (pico {p3:0.0} dBFS)"; }
-            else if (cheio && somDeVerdade && p8 < alvo - 14 && (agora - ultimaSubida).TotalSeconds >= 3 && (agora - ultimaBaixa).TotalSeconds >= 8) { delta = 1; motivo = $"muito baixo (pico {p8:0.0} dBFS em 8 s)"; }
-            else if (cheio && somDeVerdade && p8 < alvo - 6 && (agora - ultimaSubida).TotalSeconds >= 4 && (agora - ultimaBaixa).TotalSeconds >= 8) { delta = 0.5; motivo = $"baixo (pico {p8:0.0} dBFS em 8 s)"; }
+            double p1 = Pico(1), p20 = Pico(20);
+            double desdeBaixa = (agora - ultimaBaixa).TotalSeconds, desdeSubida = (agora - ultimaSubida).TotalSeconds;
+            if (p1 >= -3.0 && desdeBaixa >= 0.5) { delta = -3; motivo = $"quase estourando (pico {p1:0.0} dBFS)"; }
+            else if (p1 > alvo + 5 && desdeBaixa >= 1) { delta = -1; motivo = $"alto (pico {p1:0.0} dBFS)"; }
+            else if (cheio && continuo && p20 < alvo - 3 && desdeBaixa >= 30)
+            {
+                if (p20 < alvo - 14 && desdeSubida >= 6) { delta = 0.5; motivo = $"muito baixo (pico {p20:0.0} dBFS em 20 s)"; }
+                else if (p20 < alvo - 6 && desdeSubida >= 10) { delta = 0.5; motivo = $"baixo (pico {p20:0.0} dBFS em 20 s)"; }
+            }
 
             Aviso = null;
             if (delta != 0)
