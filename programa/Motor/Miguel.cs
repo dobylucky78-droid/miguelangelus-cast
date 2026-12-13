@@ -298,7 +298,7 @@ namespace MiguelAngelusCast.Motor
         // Devolve a capa nova, ou null se nada mudou / sem agenda / desligado.
         public static CapaCfg Aplicar(CapaCfg c)
         {
-            if (!c.SeguirMiguel || Lista.Count == 0) return null;
+            if (!c.SeguirMiguel || Lista.Count == 0 || Capa.Evento(c)) return null;   // (0.1.32) num evento a data é a da capa
             var t = Preparadas(c, DateTime.Now);
             if (t.Count == 0) return null;
             var comLocal = string.IsNullOrEmpty(c.MiguelLocal) && t.Select(x => x.LocalSigla).Distinct().Count() > 1;

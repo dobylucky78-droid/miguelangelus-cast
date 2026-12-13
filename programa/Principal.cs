@@ -178,11 +178,11 @@ namespace MiguelAngelusCast
         void Enviar(object o) { if (web.CoreWebView2 != null) web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(o)); }
 
         // ---------- YouTube (0.0.8) ----------
-        static string TituloLive(CapaCfg c) => $"{c.Titulo} · {Capa.CelebracaoUsada(c)} · {c.Quando:dd/MM} {Capa.Hora(c.Quando)}";
+        static string TituloLive(CapaCfg c) => string.Join(" · ", new[] { string.IsNullOrWhiteSpace(c.Titulo) ? Capa.TituloPadrao(c) : c.Titulo.Trim(), Capa.CelebracaoUsada(c), $"{c.Quando:dd/MM} {Capa.Hora(c.Quando)}" }.Where(s => s != ""));
         static string DescricaoLive(CapaCfg c)
         {
-            var l = new System.Collections.Generic.List<string> { Capa.CelebracaoUsada(c), Capa.DataLonga(c.Quando) + ", " + Capa.Hora(c.Quando) };
-            if (!string.IsNullOrWhiteSpace(c.Celebrante)) l.Add("Celebrante: " + c.Celebrante.Trim());
+            var l = new System.Collections.Generic.List<string> { Capa.CelebracaoUsada(c), Capa.DataLonga(c.Quando) + ", " + Capa.Hora(c.Quando) }; l.RemoveAll(s => s == "");
+            if (!string.IsNullOrWhiteSpace(c.Celebrante)) l.Add((Capa.Evento(c) ? "Apresentação: " : "Celebrante: ") + c.Celebrante.Trim());
             if (!string.IsNullOrWhiteSpace(Miguel.Paroquia)) l.Add(Miguel.Paroquia);
             return string.Join("\n", l);
         }
@@ -727,7 +727,7 @@ namespace MiguelAngelusCast
                 // (0.1.17) opções da capa e o nome da paróquia que vem do MiguelAngelus
                 modelos = Capa.Modelos.Select(x => new { id = x.id, nome = x.nome }), fundos = Capa.Fundos.Select(x => new { id = x.id, nome = x.nome }),
                 letras = Capa.Letras.Select(x => new { id = x.Key, nome = x.Value.Nome, fonte = x.Value.Tit, estilo = x.Value.TitEstilo == System.Drawing.FontStyle.Italic ? "italic" : "normal" }),
-                temaDia = Temas.DoDia(c.Quando), paroquiaMiguel = Miguel.Paroquia ?? "",
+                temaDia = Capa.TemaUsado(c), paroquiaMiguel = Miguel.Paroquia ?? "",
                 arquivo = "capa_" + c.Quando.ToString("yyyy-MM-dd_HHmm") + ".png"
             };
             Enviar(info);

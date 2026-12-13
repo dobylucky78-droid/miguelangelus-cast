@@ -68,6 +68,10 @@ namespace MiguelAngelusCast.Motor
         public bool UsarMarca2 { get; set; } = true;
         public DateTime Quando { get; set; } = ProximoDomingo();   // próxima celebração
         public string Celebracao { get; set; } = "";          // "" = automática
+        // (0.1.32) MAT-0054: tipo de transmissão. "evento" (Auto de Natal, show, palestra…): sem nome nem cor do calendário,
+        // "Apresentação" no lugar de "Celebrante", a agenda do MiguelAngelus não mexe na data. Tema = desenho do fundo Tema ("" = pela data)
+        public string Tipo { get; set; } = "missa";           // missa | evento
+        public string Tema { get; set; } = "";
         public string Proxima { get; set; } = "";             // "Domingo, 07h00" no Encerramento
         public bool EsperaAuto { get; set; }                  // põe a Tela de espera no ar sozinho, X minutos antes
         public int EsperaMin { get; set; } = 15;
@@ -167,10 +171,13 @@ namespace MiguelAngelusCast.Motor
             ["vermelho"] = new Paleta { Nome = "Vermelho", F0 = Hex("#ad2a34"), F1 = Hex("#761822"), F2 = Hex("#3c0a10"), P1 = .45f, Amostra = Hex("#8e1f2a"), Tinta = Hex("#fbf0ee"), Acento = Hex("#efc77c"), I1 = Hex("#c04a52"), I2 = Hex("#6e1620") },
             ["rosa"] = new Paleta { Nome = "Rosa", F0 = Hex("#dc9db4"), F1 = Hex("#ad6884"), F2 = Hex("#6c3450"), P1 = .5f, Amostra = Hex("#c27a96"), Tinta = Hex("#fff6f8"), Acento = Hex("#fbe2a8"), I1 = Hex("#e2a9bd"), I2 = Hex("#8e4a68") },
         };
-        public static string CorAuto(CapaCfg c) => Liturgia.Info(c.Quando).cor;
+        public static bool Evento(CapaCfg c) => c.Tipo == "evento";
+        public static string CorAuto(CapaCfg c) => Evento(c) ? (TemaUsado(c) is "quaresma" ? "vermelho" : TemaUsado(c) is "advento" ? "roxo" : "branco") : Liturgia.Info(c.Quando).cor;
         /// <summary>A cor litúrgica usada (com "cor da paróquia" no fundo, continua a do calendário, para o Início e as cenas).</summary>
         public static string CorUsada(CapaCfg c) => Paletas.ContainsKey(c.Cor ?? "") ? c.Cor : CorAuto(c);
-        public static string CelebracaoUsada(CapaCfg c) => string.IsNullOrWhiteSpace(c.Celebracao) ? Liturgia.Info(c.Quando).nome : c.Celebracao.Trim();
+        public static string CelebracaoUsada(CapaCfg c) => !string.IsNullOrWhiteSpace(c.Celebracao) ? c.Celebracao.Trim() : Evento(c) ? "" : Liturgia.Info(c.Quando).nome;
+        public static string TemaUsado(CapaCfg c) => Evento(c) && Array.IndexOf(Temas.Lista, c.Tema ?? "") >= 0 ? c.Tema : Temas.DoDia(c.Quando);
+        public static string TituloPadrao(CapaCfg c) => Evento(c) ? "Transmissão especial" : "Santa Missa";
         public static string ParoquiaUsada(CapaCfg c) => !string.IsNullOrWhiteSpace(c.Paroquia) ? c.Paroquia.Trim() : (Miguel.Paroquia ?? "").Trim();
 
         public static bool CorValida(string s, out Color cor)
@@ -389,7 +396,7 @@ namespace MiguelAngelusCast.Motor
                         var r = c.Modelo == "faixa" ? Tr(new RectangleF(.66f * W, .1f * H, .28f * W, .8f * H), .66f * W, .1f * H, aI, W, H) : caixaImg;
                         if (caixas != null) caixas["imagem"] = r;
                         if (c.Modelo == "dividida") using (var lg = new LinearGradientBrush(RectangleF.Inflate(r, 1, 1), P.I1, P.I2, 70f)) g.FillRectangle(lg, r);
-                        Simbolo(g, r, P.Acento, null, u);
+                        Simbolo(g, r, P.Acento, null, u, SimboloNatal(c));
                     }
                     else
                     {
@@ -406,7 +413,7 @@ namespace MiguelAngelusCast.Motor
                         var st = g.Save(); g.SetClip(forma);
                         using (var lg = new LinearGradientBrush(RectangleF.Inflate(caixaImg, 1, 1), P.I1, P.I2, 70f)) g.FillRectangle(lg, caixaImg);
                         if (foto != null) Cobrir(g, foto, caixaImg, L);
-                        else Simbolo(g, caixaImg, P.Acento, c.Imagem == "simbolo" ? null : "Escolha a imagem nos ajustes", u);
+                        else Simbolo(g, caixaImg, P.Acento, c.Imagem == "simbolo" ? null : "Escolha a imagem nos ajustes", u, SimboloNatal(c));
                         if (c.Modelo == "vitral") Vitral(g, caixaImg, P, u, px);
                         g.Restore(st);
                     }
@@ -457,12 +464,12 @@ namespace MiguelAngelusCast.Motor
                 float Textos(float y)
                 {
                     float yBloco = y;
-                    string eyebrow = fim ? "Obrigado por participar" : espera ? "Em instantes, ao vivo" : "Transmissão ao vivo";
+                    string eyebrow = fim ? (Evento(c) ? "Obrigado por assistir" : "Obrigado por participar") : espera ? "Em instantes, ao vivo" : "Transmissão ao vivo";
                     using var fEb = Fonte(LT.Forte, 1.15f * u, LT.ForteEstilo);
                     using var bAc = new SolidBrush(P.Acento); using var bTi = new SolidBrush(tinta); using var bSu = new SolidBrush(suave);
                     y += Espacado(g, eyebrow.ToUpperInvariant(), fEb, bAc, x0, y, tw, L.centro, .32f) + 1.3f * u;
 
-                    float tam = L.tit * u * LT.TitEscala; var titulo = string.IsNullOrWhiteSpace(c.Titulo) ? "Santa Missa" : c.Titulo.Trim();
+                    float tam = L.tit * u * LT.TitEscala; var titulo = string.IsNullOrWhiteSpace(c.Titulo) ? TituloPadrao(c) : c.Titulo.Trim();
                     if (LT.TitMaiusc) titulo = titulo.ToUpper(br);
                     Font fTit = Fonte(LT.Tit, tam, LT.TitEstilo, true);
                     while (g.MeasureString(titulo, fTit, PointF.Empty, StringFormat.GenericTypographic).Width > tw && tam > L.tit * u * LT.TitEscala * .55f)
@@ -489,11 +496,12 @@ namespace MiguelAngelusCast.Motor
                     }
                     else y += 1.6f * u;
 
-                    using (var fCel = Fonte(LT.Forte, 2.7f * u, LT.ForteEstilo)) y += Bloco(g, CelebracaoUsada(c), fCel, bTi, x0, y, tw, L.centro, 1.15f);
+                    if (CelebracaoUsada(c) != "")
+                        using (var fCel = Fonte(LT.Forte, 2.7f * u, LT.ForteEstilo)) y += Bloco(g, CelebracaoUsada(c), fCel, bTi, x0, y, tw, L.centro, 1.15f);
                     if (!string.IsNullOrWhiteSpace(c.Extra))
                         using (var fEx = Fonte(LT.Tit, 2.2f * u * Math.Min(LT.TitEscala, 1.15f), LT.TitEstilo, true))
                             y += .6f * u + Bloco(g, c.Extra.Trim(), fEx, bAc, x0, y + .6f * u, tw, L.centro, 1.2f);
-                    string chamada = fim && string.IsNullOrWhiteSpace(c.Proxima) ? "Deus abençoe a sua semana" : L.chamada ? c.Chamada : null;
+                    string chamada = fim && string.IsNullOrWhiteSpace(c.Proxima) ? (Evento(c) ? (TemaUsado(c) == "natal" ? "Feliz e santo Natal!" : "Deus abençoe você e a sua família") : "Deus abençoe a sua semana") : L.chamada ? c.Chamada : null;
                     if (!string.IsNullOrWhiteSpace(chamada))
                         using (var fCh = Fonte(LT.Corpo, 1.35f * u, FontStyle.Regular)) y += 1.2f * u + Bloco(g, chamada.Trim(), fCh, bSu, x0, y + 1.2f * u, tw, L.centro, 1.4f);
 
@@ -501,7 +509,7 @@ namespace MiguelAngelusCast.Motor
                     if (!(fim && string.IsNullOrWhiteSpace(c.Proxima)))
                     {
                         y += 2.6f * u;
-                        string rot = fim ? "PRÓXIMA MISSA" : "AO VIVO", data = fim ? c.Proxima.Trim() : DataLonga(c.Quando), hora = fim ? "" : Hora(c.Quando);
+                        string rot = fim ? (Evento(c) ? "PRÓXIMA TRANSMISSÃO" : "PRÓXIMA MISSA") : "AO VIVO", data = fim ? c.Proxima.Trim() : DataLonga(c.Quando), hora = fim ? "" : Hora(c.Quando);
                         string cont = null;
                         if (espera)
                         {
@@ -560,7 +568,7 @@ namespace MiguelAngelusCast.Motor
 
                     // marcas e celebrante
                     var mm = marcasNoTexto ? marcas : new List<Bitmap>();
-                    bool temCeleb = !string.IsNullOrWhiteSpace(c.Celebrante);
+                    bool temCeleb = !string.IsNullOrWhiteSpace(c.Celebrante); string rotCeleb = Evento(c) ? "Apresentação" : "Celebrante";
                     if (mm.Count > 0 || temCeleb)
                     {
                         y += 2.6f * u;
@@ -568,7 +576,7 @@ namespace MiguelAngelusCast.Motor
                         foreach (var m in mm) wPlaca += lh * m.Width / m.Height;
                         if (mm.Count > 0) wPlaca += 2 * u + (mm.Count - 1) * u;
                         using var fCe = Fonte(LT.Corpo, 1.35f * u, FontStyle.Regular); using var fCeB = Fonte(LT.Forte, 1.35f * u, LT.ForteEstilo);
-                        float wCel = temCeleb ? Math.Max(g.MeasureString("Celebrante", fCe).Width, g.MeasureString(c.Celebrante.Trim(), fCeB).Width) : 0;
+                        float wCel = temCeleb ? Math.Max(g.MeasureString(rotCeleb, fCe).Width, g.MeasureString(c.Celebrante.Trim(), fCeB).Width) : 0;
                         float total = wPlaca + (mm.Count > 0 && temCeleb ? 1.5f * u : 0) + wCel, hx = L.centro ? x0 + (tw - total) / 2 : x0, hPl = lh + 1.2f * u;
                         if (mm.Count > 0)
                         {
@@ -579,7 +587,7 @@ namespace MiguelAngelusCast.Motor
                         if (temCeleb)
                         {
                             float cy = y + (mm.Count > 0 ? hPl : 3.6f * u) / 2 - 1.35f * u * 1.3f;
-                            g.DrawString("Celebrante", fCe, bSu, hx, cy);
+                            g.DrawString(rotCeleb, fCe, bSu, hx, cy);
                             g.DrawString(c.Celebrante.Trim(), fCeB, bTi, hx, cy + 1.35f * u * 1.3f);
                         }
                         y += mm.Count > 0 ? hPl : 3.6f * u;
@@ -655,7 +663,7 @@ namespace MiguelAngelusCast.Motor
         static readonly Dictionary<string, Bitmap> fundos = new Dictionary<string, Bitmap>();
         static Bitmap FundoBmp(CapaCfg c, Paleta P, string fundo, Bitmap foto, int W, int H)
         {
-            string tema = fundo == "tema" ? Temas.DoDia(c.Quando) : ""; int velas = fundo == "tema" ? Temas.VelasAdvento(c.Quando) : 0;
+            string tema = fundo == "tema" ? TemaUsado(c) : ""; int velas = fundo == "tema" ? Temas.VelasAdvento(c.Quando) : 0;
             string fotoId = fundo == "foto" && foto != null ? (c.Imagem == "folheto" ? c.Folheto : c.Foto) + File.GetLastWriteTimeUtc(c.Imagem == "folheto" ? c.Folheto : c.Foto).Ticks : "";
             var chave = $"{W}x{H}|{fundo}|{P.F0.ToArgb()}|{P.F1.ToArgb()}|{P.F2.ToArgb()}|{P.Acento.ToArgb()}|{tema}|{velas}|{fotoId}";
             if (fundos.TryGetValue(chave, out var pronto)) return pronto;
@@ -966,8 +974,13 @@ namespace MiguelAngelusCast.Motor
             g.DrawImage(img, x, y, w, h);
         }
         // desenho próprio do Cast: raios, hóstia com cruz e cálice (o mesmo do protótipo)
-        static void Simbolo(Graphics g, RectangleF r, Color cor, string aviso, float u)
+        // (0.1.32) num evento de Natal o símbolo vira a estrela de Belém sobre a manjedoura (desenho próprio)
+        static bool SimboloNatal(CapaCfg c) => Evento(c) && TemaUsado(c) is "natal" or "advento";
+        static void Simbolo(Graphics g, RectangleF r, Color cor, string aviso, float u, bool natal = false)
         {
+            if (natal) { SimboloBelem(g, r, cor); }
+            else
+            {
             float esc = Math.Min(r.Width * .66f / 220, r.Height * .66f / 300), w = 220 * esc, h = 300 * esc;
             var st = g.Save(); g.TranslateTransform(r.X + (r.Width - w) / 2, r.Y + (r.Height - h) / 2); g.ScaleTransform(esc, esc);
             using (var raio = new Pen(Color.FromArgb(140, cor), 1.2f))
@@ -984,9 +997,51 @@ namespace MiguelAngelusCast.Motor
                 using var base0 = Arred(new RectangleF(78, 272, 64, 9), 4); g.FillPath(cb, base0);
             }
             g.Restore(st);
+            }
             if (aviso != null)
                 using (var f = new Font("Segoe UI", 1.2f * u, GraphicsUnit.Pixel)) using (var b = new SolidBrush(Color.FromArgb(220, 255, 255, 255)))
                     g.DrawString(aviso, f, b, new RectangleF(r.X, r.Bottom - 4 * u, r.Width, 3 * u), new StringFormat { Alignment = StringAlignment.Center });
+        }
+        static void SimboloBelem(Graphics g, RectangleF r, Color cor)
+        {
+            float esc = Math.Min(r.Width * .7f / 240, r.Height * .7f / 300), w = 240 * esc, h = 300 * esc;
+            var st = g.Save(); g.TranslateTransform(r.X + (r.Width - w) / 2, r.Y + (r.Height - h) / 2); g.ScaleTransform(esc, esc);
+            // raios da estrela descendo sobre a manjedoura
+            using (var raio = new Pen(Color.FromArgb(120, cor), 1.2f))
+                foreach (var (x2, y2) in new[] { (40, 230), (80, 240), (120, 250), (160, 240), (200, 230), (10, 120), (230, 120), (60, 10), (180, 10) }) g.DrawLine(raio, 120, 78, x2, y2);
+            // estrela de oito pontas (quatro longas, quatro curtas)
+            using (var est = new GraphicsPath())
+            {
+                var pts = new PointF[16];
+                for (int i = 0; i < 16; i++)
+                {
+                    double a = -Math.PI / 2 + i * Math.PI / 8; float rr = i % 4 == 0 ? (i == 8 ? 78 : 58) : i % 2 == 0 ? 26 : 11;
+                    pts[i] = new PointF(120 + (float)Math.Cos(a) * rr, 78 + (float)Math.Sin(a) * rr);
+                }
+                est.AddPolygon(pts);
+                using var hb = new SolidBrush(Hex("#fbf6e8")); g.FillPath(hb, est);
+                using var p2 = new Pen(cor, 2.5f) { LineJoin = LineJoin.Round }; g.DrawPath(p2, est);
+            }
+            using (var cb = new SolidBrush(Color.FromArgb(235, cor)))
+            using (var pc = new Pen(Color.FromArgb(235, cor), 7) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                // manjedoura: pés cruzados e o cocho com palha
+                g.DrawLine(pc, 70, 210, 104, 290); g.DrawLine(pc, 104, 210, 70, 290);
+                g.DrawLine(pc, 170, 210, 136, 290); g.DrawLine(pc, 136, 210, 170, 290);
+                using (var cocho = new GraphicsPath())
+                {
+                    cocho.AddLine(52, 222, 188, 222); cocho.AddLine(188, 222, 172, 258); cocho.AddLine(172, 258, 68, 258); cocho.CloseFigure();
+                    g.FillPath(cb, cocho);
+                }
+                using var pp = new Pen(Color.FromArgb(200, cor), 3) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                foreach (var (x1, x2) in new[] { (60, 70), (78, 86), (150, 160), (168, 180) }) g.DrawLine(pp, x1, 222, x2, 208);
+                // o Menino envolto em faixas (cabeça e corpo)
+                using var hb2 = new SolidBrush(Hex("#fbf6e8")); using var pm = new Pen(cor, 2.5f);
+                g.FillEllipse(hb2, 82, 192, 78, 30); g.DrawEllipse(pm, 82, 192, 78, 30);
+                g.FillEllipse(hb2, 140, 188, 30, 30); g.DrawEllipse(pm, 140, 188, 30, 30);
+                using var pf = new Pen(Color.FromArgb(150, cor), 1.5f); g.DrawLine(pf, 102, 194, 98, 220); g.DrawLine(pf, 120, 192, 116, 221);
+            }
+            g.Restore(st);
         }
         static float LarguraEspacada(Graphics g, string s, Font f, float em)
         {

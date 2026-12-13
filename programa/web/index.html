@@ -80,6 +80,7 @@
     <button id="btnGravarTopo" class="peq gravtopo" title="Grava o programa num arquivo deste computador; gravando, para a gravação">● Gravar</button>
     <button id="btnArTopo" class="peq artopo" data-espelho="btnAr">Iniciar transmissão</button>
     <button id="ytVivoTopo" class="peq vivotopo" data-espelho="ytVivoBtn" hidden>Entrar ao vivo no YouTube</button>
+    <button id="foneTopo" class="peq fonetopo" data-espelho="btnFone" data-so-botao>🎧 Ouvir</button>
     <span class="pill" id="pillGrav" hidden><span class="dot" style="background:var(--vivo)"></span><span>Gravando</span></span>
     <span class="pill" id="pillSaida"><span class="dot" style="background:var(--su)"></span><span>Fora do ar</span></span>
     <button id="btnTema" title="Trocar tema claro e escuro">Tema claro</button>
@@ -708,6 +709,10 @@
         <p class="dica" style="margin:0 0 12px">O padrão vale para todas as lives. A cor litúrgica e o nome da celebração saem sozinhos do calendário, pela data. A mesma arte vira a miniatura da live (PNG) e as cenas Tela de espera (com contagem), Abertura e Encerramento.</p>
         <div class="capagrade">
           <div class="pn capacfg">
+            <div class="rot"><span>Tipo de transmissão</span></div>
+            <div class="linha" id="cpTipos"><button data-tipo="missa">⛪ Missa</button><button data-tipo="evento">🎭 Evento</button></div>
+            <div class="dica" id="cpTipoInfo" style="margin-top:4px"></div>
+            <label class="c2" id="cpTemaRot" style="margin-bottom:10px">Desenho do fundo Tema<select id="cpTema"><option value="">pela data</option><option value="natal">Natal (estrela e presépio)</option><option value="advento">Advento</option><option value="quaresma">Quaresma / Via Sacra</option><option value="pascoa">Páscoa</option><option value="pentecostes">Pentecostes</option><option value="maria">Nossa Senhora</option><option value="jose">São José</option><option value="eucaristia">Eucaristia</option><option value="comum">Tempo Comum</option></select></label>
             <div class="rot"><span>Modelo</span><button class="peq" id="cpSugerir" title="Combinações de modelo, fundo, letras e enfeites que combinam, com os seus textos e imagens">🎲 Sugestões</button></div>
             <div class="linha" id="cpModelos"></div>
             <div class="rot" style="margin-top:12px"><span>Fundo</span></div>
@@ -730,7 +735,7 @@
             <div class="rot" style="margin-top:12px"><span>Próxima celebração</span></div>
             <label class="c2">Data e hora <span class="dica" id="cpQuandoMi"></span><input type="datetime-local" id="cpQuando"></label>
             <label class="c2">Celebração <span class="dica" id="cpCelAuto"></span><input id="cpCelebracao" placeholder="automática pelo calendário"></label>
-            <label class="c2">Celebrante<input id="cpCelebrante" placeholder="Padre …"></label>
+            <label class="c2"><span id="cpCelebranteRot">Celebrante</span><input id="cpCelebrante" placeholder="Padre …"></label>
             <div class="rot" style="margin-top:12px"><span>Textos fixos</span></div>
             <label class="c2">Título<input id="cpTitulo"></label>
             <label class="c2">Chamada <span class="dica">(não aparece nos modelos Imagem inteira e Central)</span><input id="cpChamada"></label>

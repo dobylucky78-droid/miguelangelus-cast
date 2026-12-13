@@ -468,7 +468,8 @@ $$('[data-espelho]').forEach(c => {
     c.hidden = o.hidden || !!o.closest('[hidden]');
   };
   c.onclick = () => o.click();
-  new MutationObserver(copiar).observe(o.closest('.pn') || o, { subtree: true, attributes: true, childList: true, characterData: true });
+  // data-so-botao: olha só o botão (o painel do 🎧 tem os medidores, que mudam o tempo todo)
+  new MutationObserver(copiar).observe(c.hasAttribute('data-so-botao') ? o : (o.closest('.pn') || o), { subtree: true, attributes: true, childList: true, characterData: true });
   copiar();
 });
 // (0.1.31) o menu fica preso no topo: a altura dele vai para o CSS (as colunas do Ao vivo começam logo abaixo)
@@ -1166,14 +1167,22 @@ function renderCapa(m) {
   for (const [id, k] of Object.entries(CP_CAMPOS)) if (foco !== $('#' + id)) $('#' + id).value = c[k] || '';
   if (foco !== $('#cpQuando')) $('#cpQuando').value = (c.Quando || '').slice(0, 16);
   $('#cpQuandoMi').textContent = c.SeguirMiguel ? '· pela agenda do MiguelAngelus, quando ele estiver na rede' : '';
-  $('#cpCelAuto').textContent = '· do calendário: ' + m.celebracaoAuto;
-  $('#cpCelebracao').placeholder = m.celebracaoAuto;
+  // (0.1.32) MAT-0054: Missa ou Evento (Auto de Natal, show, palestra…)
+  const ev = c.Tipo === 'evento';
+  $$('#cpTipos [data-tipo]').forEach(b => b.classList.toggle('ligado', b.dataset.tipo === (ev ? 'evento' : 'missa')));
+  $('#cpTipoInfo').textContent = ev ? 'Evento: sem o nome e a cor do calendário; "Apresentação" no lugar de "Celebrante"; a agenda do MiguelAngelus não mexe na data. Depois do evento, volte para Missa.' : 'Missa: nome e cor da celebração saem do calendário.';
+  $('#cpTemaRot').hidden = !ev;
+  if (foco !== $('#cpTema')) $('#cpTema').value = c.Tema || '';
+  $('#cpCelebranteRot').textContent = ev ? 'Apresentação' : 'Celebrante';
+  $('#cpCelebrante').placeholder = ev ? 'Grupo de teatro, catequese…' : 'Padre …';
+  $('#cpCelAuto').textContent = ev ? '· opcional (ex.: o nome da paróquia)' : '· do calendário: ' + m.celebracaoAuto;
+  $('#cpCelebracao').placeholder = ev ? 'vazio = não aparece' : m.celebracaoAuto;
   // (0.1.17) modelos, fundos, letras, enfeites, cor da paróquia, marcas e estilos
   $('#cpModelos').innerHTML = (m.modelos || []).map(x => `<button data-mod="${x.id}" class="${x.id === c.Modelo ? 'ligado' : ''}">${esc(x.nome)}</button>`).join('');
   $('#cpFundos').innerHTML = (m.fundos || []).map(x => `<button data-fundo="${x.id}" class="${x.id === (c.Fundo || 'padrao') ? 'ligado' : ''}">${esc(x.nome)}</button>`).join('');
   $('#cpLetras').innerHTML = (m.letras || []).map(x => `<button data-letra="${x.id}" class="${x.id === (c.Letras || 'classica') ? 'ligado' : ''}" style="font-family:'${x.fonte}';font-style:${x.estilo}">${esc(x.nome)}</button>`).join('');
   const TEMAS = { advento: 'Advento (as velas acesas pela semana)', natal: 'Natal', quaresma: 'Quaresma', pascoa: 'Páscoa', pentecostes: 'Pentecostes', maria: 'Nossa Senhora', jose: 'São José', eucaristia: 'Eucaristia', comum: 'Tempo Comum' };
-  $('#cpFundoInfo').textContent = c.Fundo === 'tema' ? `Pela data da celebração: ${TEMAS[m.temaDia] || m.temaDia}.`
+  $('#cpFundoInfo').textContent = c.Fundo === 'tema' ? (ev && c.Tema ? `Desenho escolhido: ${TEMAS[m.temaDia] || m.temaDia}.` : `Pela data da celebração: ${TEMAS[m.temaDia] || m.temaDia}.`)
     : c.Fundo === 'foto' ? (c.Imagem === 'simbolo' ? 'Escolha a ilustração ou a foto (em Imagem, abaixo): sem ela fica o fundo Luz e riscos.' : 'A imagem escolhida em Imagem, bem desfocada, com a cor por cima.')
     : c.Modelo === 'cartao' ? 'No modelo Cartão, com uma foto ou ilustração escolhida, o fundo é ela desfocada.' : '';
   if (foco !== $('#cpDivisor')) $('#cpDivisor').value = c.Divisor || 'cruz';
@@ -1212,6 +1221,15 @@ function renderCapa(m) {
 }
 function capaMudar(f) { if (!CP.cfg) return; f(CP.cfg); enviar({ tipo: 'capaMudar', cfg: CP.cfg, modo: CP.modo }); }
 for (const [id, k] of Object.entries(CP_CAMPOS)) $('#' + id).addEventListener('input', e => { clearTimeout(CP.tDig); CP.tDig = setTimeout(() => capaMudar(c => c[k] = e.target.value), 350); });
+$('#cpTipos').addEventListener('click', e => {
+  const b = e.target.closest('[data-tipo]'); if (!b) return;
+  capaMudar(c => {
+    c.Tipo = b.dataset.tipo;
+    if (c.Tipo === 'evento') { if (!c.Titulo || c.Titulo === 'Santa Missa') c.Titulo = ''; if (!c.Tema) c.Tema = 'natal'; c.Proxima = ''; c.Celebracao = ''; if (c.Fundo === 'padrao') c.Fundo = 'tema'; }
+    else if (!c.Titulo) c.Titulo = 'Santa Missa';
+  });
+});
+$('#cpTema').addEventListener('change', e => capaMudar(c => c.Tema = e.target.value));
 $('#cpQuando').addEventListener('change', e => { if (e.target.value) capaMudar(c => c.Quando = e.target.value + ':00'); });
 $('#cpModelos').addEventListener('click', e => { const b = e.target.closest('[data-mod]'); if (b) capaMudar(c => c.Modelo = b.dataset.mod); });
 $('#cpCores').addEventListener('click', e => {

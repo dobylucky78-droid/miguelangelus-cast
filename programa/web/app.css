@@ -514,3 +514,5 @@ header{position:sticky;top:0;z-index:60}
 #btnArTopo.on{background:var(--vivo)!important;border-color:var(--vivo)!important;color:#fff!important;font-weight:600}
 #ytVivoTopo{background:var(--vivo);border-color:var(--vivo);color:#fff;font-weight:600}
 #ytVivoTopo.on{background:var(--vivox);color:var(--vivo)}
+#foneTopo{min-height:30px;padding:2px 12px;border-radius:20px;font-size:12px}
+#foneTopo.on{background:var(--acx);border-color:var(--ac);color:var(--ac);font-weight:600}
