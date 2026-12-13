@@ -77,6 +77,9 @@
       <button class="navb" data-tela="ajustes">Ajustes</button>
     </nav>
     <div class="espaco"></div>
+    <button id="btnGravarTopo" class="peq gravtopo" title="Grava o programa num arquivo deste computador; gravando, para a gravação">● Gravar</button>
+    <button id="btnArTopo" class="peq artopo" data-espelho="btnAr">Iniciar transmissão</button>
+    <button id="ytVivoTopo" class="peq vivotopo" data-espelho="ytVivoBtn" hidden>Entrar ao vivo no YouTube</button>
     <span class="pill" id="pillGrav" hidden><span class="dot" style="background:var(--vivo)"></span><span>Gravando</span></span>
     <span class="pill" id="pillSaida"><span class="dot" style="background:var(--su)"></span><span>Fora do ar</span></span>
     <button id="btnTema" title="Trocar tema claro e escuro">Tema claro</button>
@@ -116,7 +119,8 @@
           <label class="c2" style="flex:1 1 200px">Nome<input id="ncNome" placeholder="Ex.: Câmera central"></label>
           <label class="c2">Imagem
             <select id="ncTipo">
-              <option value="ndi">Câmera ou telão (NDI)</option>
+              <option value="ndi">Câmera ou telão na rede (NDI)</option>
+              <option value="usb">Câmera USB (webcam, PIXY…)</option>
               <option value="imagem">Imagem do computador</option>
               <option value="video">Vídeo do computador</option>
               <option value="captura">Tela ou janela do computador</option>
@@ -130,6 +134,8 @@
             <span class="linha"><input id="ncImagem" readonly placeholder="Escolha uma imagem…" style="flex:1"><button id="btnImagem" class="peq">Escolher…</button></span></label>
           <label class="c2" data-nc="video" hidden style="flex:1 1 240px">Vídeo
             <span class="linha"><input id="ncVideo" readonly placeholder="Escolha um vídeo…" style="flex:1"><button id="btnVideo" class="peq">Escolher…</button></span></label>
+          <label class="c2" data-nc="usb" hidden style="flex:1 1 280px">Câmera USB ligada neste computador
+            <span class="linha"><select id="ncUsb" style="flex:1"></select><button id="btnUsb" class="peq" title="Procurar de novo">↻</button></span></label>
           <label class="c2" data-nc="captura" hidden style="flex:1 1 320px">Monitor ou janela
             <span class="linha"><select id="ncCaptura" style="flex:1"></select><button id="btnCaptura" class="peq" title="Ver de novo as janelas abertas">↻</button></span></label>
           <label class="c2" data-nc="web" hidden style="flex:1 1 280px">Endereço da página
@@ -644,7 +650,7 @@
       <div class="ajcorpo">
       <div data-sec="cameras" hidden>
         <h2 style="margin:0 0 4px">Câmeras</h2>
-        <p class="dica" style="margin:0 0 12px">Cada câmera: o nome, a imagem dela (NDI) e, se for PTZ, o controle por VISCA na rede (o mesmo IP e porta do "PTZ Controls" do OBS). As posições ficam gravadas na própria câmera; as novas vão do nº 20 em diante, sem tocar nas do OBS (0 a 15).</p>
+        <p class="dica" style="margin:0 0 12px">Cada câmera: o nome, a imagem dela (NDI na rede, ou uma câmera USB ligada neste computador) e, se for PTZ, o controle. Câmera de rede: VISCA (o mesmo IP e porta do "PTZ Controls" do OBS); as posições ficam gravadas na própria câmera, as novas do nº 20 em diante, sem tocar nas do OBS (0 a 15). Câmera USB com motor (ex.: EMEET PIXY): o Cast move pelo próprio cabo USB e guarda as posições.</p>
         <div class="camgrade">
           <div class="pn camlista">
             <div class="rot"><span>Câmeras</span></div>
@@ -654,14 +660,15 @@
           <div class="pn" id="camEdit" hidden>
             <div class="linha">
               <label class="c2" style="flex:1 1 200px">Nome<input id="camNome" placeholder="Câmera central"></label>
-              <label class="c2" style="flex:1 1 260px">Imagem da câmera (NDI)<span class="linha"><select id="camFonte" style="flex:1"></select><button id="btnCamNdi" class="peq" title="Procurar de novo">↻</button></span></label>
+              <label class="c2" style="flex:1 1 260px">Imagem da câmera (NDI ou USB)<span class="linha"><select id="camFonte" style="flex:1"></select><button id="btnCamNdi" class="peq" title="Procurar de novo">↻</button></span></label>
             </div>
             <details class="ptz-cx" open>
               <summary>Controle PTZ <span class="dica">— mover, zoom e posições</span></summary>
               <div class="linha" style="margin:8px 0">
-                <label class="c2">IP da câmera<input id="camIp" placeholder="192.168.100.190" style="width:150px" spellcheck="false"></label>
-                <label class="c2">Porta<input id="camPorta" type="number" min="1" max="65535" style="width:90px"></label>
-                <label class="c2">Conexão<select id="camProto"><option value="tcp">VISCA TCP</option><option value="visca-ip">VISCA sobre IP (UDP)</option><option value="udp">VISCA UDP simples</option></select></label>
+                <label class="c2 so-rede">IP da câmera<input id="camIp" placeholder="192.168.100.190" style="width:150px" spellcheck="false"></label>
+                <label class="c2 so-rede">Porta<input id="camPorta" type="number" min="1" max="65535" style="width:90px"></label>
+                <label class="c2 so-rede">Conexão<select id="camProto"><option value="tcp">VISCA TCP</option><option value="visca-ip">VISCA sobre IP (UDP)</option><option value="udp">VISCA UDP simples</option></select></label>
+                <span class="dica so-usb" hidden>Câmera USB: sem IP, o controle vai pelo cabo.</span>
                 <button id="btnCamSalvar" class="prim">Salvar</button>
                 <button id="btnCamApagar" class="peq">Apagar câmera</button>
               </div>
@@ -675,16 +682,22 @@
                 <div class="ptz-zoom">
                   <button data-ptzzoom="1" title="Aproximar (segure)">＋ Zoom</button><button data-ptzzoom="-1" title="Afastar (segure)">− Zoom</button>
                   <label class="c2">Velocidade<input type="range" id="camVel" min="0.1" max="1" step="0.1" value="0.5"></label>
+                  <label class="dica" title="Câmera virada para quem opera: o ◀ passa a ir para a sua esquerda (setas e joystick; as posições não mudam)"><input type="checkbox" id="camInvX"> inverter esquerda/direita</label>
+                  <label class="dica" title="Câmera instalada de cabeça para baixo (no teto)"><input type="checkbox" id="camInvY"> inverter cima/baixo</label>
                 </div>
                 <div class="ptz-pos">
                   <div class="rot"><span>Posições prontas <span id="camNPos"></span></span><span class="dica">um clique leva a câmera até lá</span></div>
                   <div id="camPos" class="ptz-lista-pos"></div>
                   <div class="linha" style="margin-top:8px">
-                    <button id="btnCamTrazer" class="peq" title="As posições que já estão gravadas na câmera (ex.: pelo OBS) entram na lista, só para chamar">📥 Trazer da câmera</button>
+                    <button id="btnCamTrazer" class="peq so-rede" title="As posições que já estão gravadas na câmera (ex.: pelo OBS) entram na lista, só para chamar">📥 Trazer da câmera</button>
                     <button id="btnCamGuardar" class="peq prim" title="Grava na câmera a posição em que ela está agora (do nº 20 em diante)">＋ Guardar atual</button>
                   </div>
                 </div>
               </div>
+            </details>
+            <details class="ptz-cx" id="camUvc" hidden open>
+              <summary>Imagem da câmera USB <span class="dica">— foco, exposição, brilho e cor (vale na hora, em todos os programas)</span></summary>
+              <div id="camUvcCorpo" class="uvc-grade"></div>
             </details>
             <div id="camMsg" class="dica" style="min-height:18px;margin-top:6px"></div>
           </div>

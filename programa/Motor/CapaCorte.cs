@@ -182,7 +182,7 @@ namespace MiguelAngelusCast.Motor
                     $"{Transmissor.ArgsVideo(cod, 8000)} -c:a aac -b:a 160k -movflags +faststart \"{parcial}\"";
             try
             {
-                using var p = new Process { StartInfo = new ProcessStartInfo(Transmissor.Ffmpeg, a) { UseShellExecute = false, RedirectStandardError = true, CreateNoWindow = true } };
+                using var p = new Process { StartInfo = new ProcessStartInfo(Transmissor.FfmpegPara(cod), a) { UseShellExecute = false, RedirectStandardError = true, CreateNoWindow = true } };
                 p.Start(); try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
                 var err = p.StandardError.ReadToEndAsync();
                 if (!p.WaitForExit(15 * 60 * 1000)) { try { p.Kill(); } catch { } throw new Exception("o FFmpeg demorou demais"); }

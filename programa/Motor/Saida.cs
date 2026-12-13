@@ -315,6 +315,15 @@ namespace MiguelAngelusCast.Motor
         public static volatile bool NvencPorDriver, NvencCompat;
         // o FFmpeg que abre o codificador: o compatível só para a NVIDIA, quando foi ele que funcionou
         static string FfmpegDe(string c) => c == "h264_nvenc" && NvencCompat && FfmpegCompat.Tem ? FfmpegCompat.Exe : Ffmpeg;
+        // (13/12/2026) para quem grava fora da live (versão em pé, cortes, capa, homilias da nuvem): o mesmo FFmpeg que abre a
+        // NVIDIA na live. Na igreja (GTX 1050 Ti, driver 582) o do Cast pede driver 610 e a versão em pé falhava sempre;
+        // depois de reabrir o Cast ninguém tinha testado ainda, então testa aqui uma vez.
+        static volatile bool compatTestado;
+        public static string FfmpegPara(string c)
+        {
+            if (c == "h264_nvenc" && FfmpegCompat.Tem && !NvencCompat && !compatTestado) { compatTestado = true; Testar(c); }
+            return FfmpegDe(c);
+        }
         static bool TestarCom(string exe, string c, out string linha)
         {
             using var p = Process.Start(new ProcessStartInfo(exe, $"-hide_banner -loglevel error -f lavfi -i color=size=640x360:rate=30 -t 0.5 {ArgsVideo(c, 1000)} -f null -") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true });

@@ -222,7 +222,7 @@ namespace MiguelAngelusCast
             if (camAgora != null && camAgora.Id == c.Id && Agora >= 0 && tipoAgora is not ("sem" or "video")) return true;
             if (string.IsNullOrEmpty(c.Fonte)) return false;
             foreach (var cena in new[] { mesa.ProgramaAtual, mesa.ParaAtual })
-                if (cena != null && mesa.Retrato.TryGetValue(cena, out var cn) && cn.fonte == "ndi:" + c.Fonte) return true;
+                if (cena != null && mesa.Retrato.TryGetValue(cena, out var cn) && cn.fonte == c.SpecCena) return true;
             return false;
         }
         Escolha Escolher(Momento m)
@@ -520,7 +520,7 @@ namespace MiguelAngelusCast
             if (!TemPos(e) || e.Tipo == "sem" || NoAr(e.Cam)) return;
             var atual = Agora >= 0 ? Lista[Agora] : null;
             var programa = atual == null || atual.Tipo == "video" ? mesa.ProgramaAtual : null;
-            if (programa != null && !string.IsNullOrEmpty(e.Cam.Fonte) && mesa.Retrato.TryGetValue(programa, out var cn) && cn.fonte == "ndi:" + e.Cam.Fonte) return;
+            if (programa != null && !string.IsNullOrEmpty(e.Cam.Fonte) && mesa.Retrato.TryGetValue(programa, out var cn) && cn.fonte == e.Cam.SpecCena) return;
             IrPosicao(e);
         }
 

@@ -118,9 +118,9 @@ const camsPtz = () => CAM.lista.filter(c => c.Ip).sort((a, b) => a.Nome.localeCo
 const posicoesDe = c => (c.Posicoes || []).slice().sort((a, b) => a.N - b.N);
 // a câmera do programa (a cena no ar é a imagem NDI de uma câmera com controle), senão a primeira
 function cameraDoPrograma() {
-  const cena = E.cenas.find(x => x.id === E.programa), fonte = cena?.fonte?.startsWith('ndi:') ? cena.fonte.slice(4) : null;
+  const cena = E.cenas.find(x => x.id === E.programa), fonte = cena?.fonte || null;
   const lista = camsPtz();
-  return lista.find(c => fonte && c.Fonte === fonte) || lista[0] || null;
+  return lista.find(c => fonte && c.Fonte && specCam(c) === fonte) || lista[0] || null;   // (0.1.31) NDI ou USB
 }
 function cameraDoJoy(n) {
   const cfg = cfgJoy(n), lista = camsPtz();
@@ -186,7 +186,7 @@ function executarBotao(n, cfgB) {
       break;
     }
     case 'camPv': {
-      const cena = c && E.cenas.find(x => x.fonte === 'ndi:' + c.Fonte);
+      const cena = c && E.cenas.find(x => x.fonte === specCam(c));
       if (cena) { enviar({ tipo: 'preview', id: cena.id }); toastJoy(`🎮 No preview: ${cena.nome}`); }
       else if (c) toastJoy(`🎮 Nenhuma cena com a imagem da ${c.Nome}.`);
       break;

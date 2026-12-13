@@ -512,7 +512,7 @@ namespace MiguelAngelusCast.Motor
                 else fc.Append("[a]");   // (asetpts acima: com adelay/apad o FFmpeg às vezes marcava o início do som num tempo absurdo e o celular não tocava)
                 var args = $"-hide_banner -loglevel error -y {ins}-filter_complex \"{fc}\" -map [v] -map [a] -t {fd(T)} " +
                            $"{Transmissor.ArgsVideo(cod, 8000)} -c:a aac -b:a 160k -movflags +faststart \"{parcial}\"";
-                using var p = new Process { StartInfo = new ProcessStartInfo(Transmissor.Ffmpeg, args) { UseShellExecute = false, RedirectStandardError = true, CreateNoWindow = true, WorkingDirectory = tmp } };
+                using var p = new Process { StartInfo = new ProcessStartInfo(Transmissor.FfmpegPara(cod), args) { UseShellExecute = false, RedirectStandardError = true, CreateNoWindow = true, WorkingDirectory = tmp } };
                 p.Start(); try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
                 var err = p.StandardError.ReadToEndAsync();
                 while (!p.WaitForExit(500)) if (ct.IsCancellationRequested) { try { p.Kill(); } catch { } ct.ThrowIfCancellationRequested(); }

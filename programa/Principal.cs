@@ -642,6 +642,7 @@ namespace MiguelAngelusCast
         // roteiro: o rastreio nesta câmera, com o movimento ligado (devolve o erro, se houver)
         string PrepararRastreio(CameraCfg c)
         {
+            if (c.Usb) return "a câmera que segue ainda não funciona com câmera USB (\"" + c.Nome + "\"): use posições prontas";
             if (string.IsNullOrEmpty(c.Fonte) || string.IsNullOrWhiteSpace(c.Ip)) return "a câmera \"" + c.Nome + "\" precisa da imagem (NDI) e do IP em Ajustes › Câmeras";
             var r = AbrirRastreio(); if (r == null) return "o rastreio não abriu";
             if (r.FonteConectada != c.Fonte || r.Cfg.Ip != c.Ip || r.Cfg.Porta != c.Porta)
@@ -982,6 +983,7 @@ namespace MiguelAngelusCast
             if (prog == null || !mesa.Retrato.TryGetValue(prog, out var cn)) return null;
             var cena = mesa.Cfg.Cenas.FirstOrDefault(x => x.Id == prog);
             if (cena != null && !string.IsNullOrEmpty(cena.Camera) && Cameras.Achar(cena.Camera) != null) return cn.nome;
+            if (cn.fonte != null && cn.fonte.StartsWith("webcam:")) return cn.nome;   // (0.1.31) câmera USB
             if (cn.fonte == null || !cn.fonte.StartsWith("ndi:")) return null;
             var ndi = cn.fonte.Substring(4);
             if (Cameras.Lista.Any(x => x.Fonte == ndi)) return cn.nome;
@@ -1066,7 +1068,8 @@ namespace MiguelAngelusCast
         void EnviarCameras(bool comFontes)
         {
             var fontes = comFontes ? Ndi.Fontes().Select(f => f.nome).OrderBy(x => x).ToList() : null;
-            Enviar(new { tipo = "cameras", lista = Cameras.Lista, fontes });
+            var webcams = comFontes ? Uvc.Lista() : null;   // (0.1.31) câmeras USB deste computador
+            Enviar(new { tipo = "cameras", lista = Cameras.Lista, fontes, webcams });
         }
 
         // ---------- rastreio ----------
@@ -1504,10 +1507,36 @@ namespace MiguelAngelusCast
                         var c = Cameras.Achar(Txt("id")); if (c == null) break;
                         c.Nome = (Txt("nome") ?? c.Nome).Trim(); c.Fonte = Txt("fonte") ?? ""; c.Ip = (Txt("ip") ?? "").Trim();
                         c.Protocolo = Txt("protocolo") is "tcp" or "udp" or "visca-ip" ? Txt("protocolo") : "tcp";
+                        if (c.Fonte.StartsWith("webcam:"))
+                        {
+                            // (0.1.31) câmera USB: o motor (se houver) é o da própria câmera, sem IP; "usb" no IP liga o controle PTZ na tela
+                            var u = Uvc.Da(c.Dispositivo);
+                            c.Protocolo = "uvc"; c.Ip = u != null && u.TemPtz ? "usb" : ""; c.Porta = 0;
+                            Cameras.Salvar(); Registro.Info($"câmera salva: {c.Nome} (USB {c.Dispositivo}{(c.Ip == "" ? ", sem motor" : ", PTZ")})"); EnviarCameras(false); break;
+                        }
                         c.Porta = Math.Clamp(Num("porta", Cameras.PortaPadrao(c.Protocolo)), 1, 65535);
                         Cameras.Salvar(); Registro.Info($"câmera salva: {c.Nome} ({c.Ip}:{c.Porta} {c.Protocolo})"); EnviarCameras(false); break;
                     }
+                case "camInverter":
+                    { var c = Cameras.Achar(Txt("id")); if (c == null) break; c.InverterX = Sim("x"); c.InverterY = Sim("y"); Cameras.Salvar(); EnviarCameras(false); break; }
                 case "camApagar": Cameras.Lista.RemoveAll(c => c.Id == Txt("id")); Cameras.Salvar(); EnviarCameras(false); break;
+                // (0.1.31) extras da câmera USB: foco, exposição, brilho, contraste…
+                case "uvcLer":
+                    {
+                        var c = Cameras.Achar(Txt("id")); if (c == null || !c.Usb) break;
+                        var id = c.Id; var u = Uvc.Da(c.Dispositivo); if (u == null) break;
+                        u.Ler().ContinueWith(t => Na(() => Enviar(new { tipo = "uvc", id, info = t.Result })));
+                        break;
+                    }
+                case "uvcAjustar":
+                    {
+                        var c = Cameras.Achar(Txt("id")); if (c == null || !c.Usb) break;
+                        var id = c.Id; var u = Uvc.Da(c.Dispositivo); if (u == null) break;
+                        int? v = m.TryGetProperty("valor", out var vj) && vj.ValueKind == JsonValueKind.Number ? vj.GetInt32() : null;
+                        var feito = Txt("acao") == "padrao" ? u.Padrao(Txt("extra")) : u.Ajustar(Txt("extra"), v, Sim("auto"));
+                        _ = System.Threading.Tasks.Task.Run(async () => { await feito; var info = await u.Ler(); Na(() => Enviar(new { tipo = "uvc", id, info })); });
+                        break;
+                    }
                 case "ptz":
                     {
                         var c = Cameras.Achar(Txt("id"));
@@ -1559,7 +1588,8 @@ namespace MiguelAngelusCast
                     }
                 case "rtUsarCamera":
                     {
-                        var c = Cameras.Achar(Txt("id")); var r = AbrirRastreio(); if (c == null || r == null) break;
+                        var c = Cameras.Achar(Txt("id")); if (c != null && c.Usb) { MessageBox.Show(this, "A câmera que segue ainda não funciona com câmera USB. Use as posições prontas e o joystick.", "Rastreio", MessageBoxButtons.OK, MessageBoxIcon.Information); break; }
+                        var r = AbrirRastreio(); if (c == null || r == null) break;
                         if (c.Protocolo != "tcp" && !string.IsNullOrWhiteSpace(c.Ip))
                             MessageBox.Show(this, "O rastreio move a câmera por VISCA TCP (como a F2.DP, porta 5678). Esta câmera está como \"" + c.Protocolo + "\": confira a conexão em Ajustes › Câmeras.", "Rastreio", MessageBoxButtons.OK, MessageBoxIcon.Information);
                         if (r.Real) r.LigarReal(false);   // trocar de câmera desliga o movimento (liga de novo à mão)
@@ -2132,7 +2162,7 @@ namespace MiguelAngelusCast
                         break;
                     }
                 case "capturas":       // (0.1.8) monitores e janelas abertas, para a cena "Tela ou janela"
-                    Enviar(new { tipo = "capturas", monitores = FonteCaptura.Monitores(), janelas = FonteCaptura.ListaJanelas() });
+                    Enviar(new { tipo = "capturas", monitores = FonteCaptura.Monitores(), janelas = FonteCaptura.ListaJanelas(), webcams = Uvc.Lista().Select(n => new { spec = "webcam:" + n, nome = n }).ToList() });
                     break;
                 case "somEntradas":
                     Enviar(new { tipo = "somEntradas", lista = Som.Dispositivos().Where(d => d.id.StartsWith("wasapi:") || d.id.StartsWith("loop:")).ToList(), abertas = som.EstadoExtras() });

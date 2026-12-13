@@ -93,6 +93,7 @@ if (NO_APP) {
     else if (m.tipo === 'rastreio') renderRastreio(m);
     else if (m.tipo === 'cameras') { renderCameras(m); renderRtCameras(); renderCenas(); if (!document.activeElement?.closest('#roLista')) renderRoLista(); }
     else if (m.tipo === 'camMsg') camMsg(m.texto);
+    else if (m.tipo === 'uvc') renderUvc(m);
     else if (m.tipo === 'camSel') CAM.sel = m.id;
     else if (m.tipo === 'roteiro') renderRoteiro(m);
     else if (m.tipo === 'capa') renderCapa(m);
@@ -154,7 +155,7 @@ function nomePagina(f) {
   try { const x = new URL(u); return (x.protocol === 'file:' ? decodeURIComponent(x.pathname.split('/').pop()) : x.hostname.replace(/^www\./, '')).slice(0, 32); }
   catch { return u.slice(0, 32); }
 }
-const nomeTipo = f => !f ? '' : f.startsWith('ndi:') ? (/\(MiguelAngelus Tel[aã]o\)$/i.test(f) ? '📺 telão · ' + f.slice(4).replace(/\s*\(.*$/, '') : '📷 ' + f.slice(4)) : f.startsWith('imagem:') ? '🖼 ' + f.slice(7).split(/[\\/]/).pop() : f.startsWith('video:') ? '🎬 ' + f.slice(6).split(/[\\/]/).pop() : f.startsWith('cor:') ? '■ cor ' + f.slice(4) : f.startsWith('capa:') ? '✠ capa da live' + (f === 'capa:espera' ? ' · contagem' : '') : f.startsWith('tela:') ? '🖥 monitor ' + f.slice(5) : f.startsWith('janela:') ? '🗔 ' + f.slice(7).split('|')[0] : f.startsWith('fundo:') ? '🎨 fundo' : f.startsWith('web:') ? '🌐 ' + nomePagina(f) : '▦ barras de teste';
+const nomeTipo = f => !f ? '' : f.startsWith('ndi:') ? (/\(MiguelAngelus Tel[aã]o\)$/i.test(f) ? '📺 telão · ' + f.slice(4).replace(/\s*\(.*$/, '') : '📷 ' + f.slice(4)) : f.startsWith('imagem:') ? '🖼 ' + f.slice(7).split(/[\\/]/).pop() : f.startsWith('video:') ? '🎬 ' + f.slice(6).split(/[\\/]/).pop() : f.startsWith('cor:') ? '■ cor ' + f.slice(4) : f.startsWith('capa:') ? '✠ capa da live' + (f === 'capa:espera' ? ' · contagem' : '') : f.startsWith('tela:') ? '🖥 monitor ' + f.slice(5) : f.startsWith('janela:') ? '🗔 ' + f.slice(7).split('|')[0] : f.startsWith('fundo:') ? '🎨 fundo' : f.startsWith('web:') ? '🌐 ' + nomePagina(f) : f.startsWith('webcam:') ? '🎥 ' + f.slice(7) : '▦ barras de teste';
 const corEstado = e => e === 'ok' || /^(pronto|tocando|terminou|preparando)/.test(e || '') ? 'var(--ok)' : e ? 'var(--av)' : 'var(--su)';
 
 // (0.1.3) arrastar a cena com o mouse para mudar a ordem (o estado que chega no meio do arrasto espera o fim)
@@ -174,6 +175,7 @@ function grupoDaCena(c) {
     const cam = cams.find(k => (k.Fonte && k.Fonte === n) || (ip && k.Ip === ip));
     return '📷 ' + (cam?.Nome || n.replace(/\s*\(.*$/, ''));
   }
+  if (f.startsWith('webcam:')) { let cams = []; try { cams = CAM.lista; } catch (_) {} return '📷 ' + (cams.find(k => k.Fonte === f)?.Nome || f.slice(7)); }   // (0.1.31) câmera USB
   if (f.startsWith('capa:')) return '✠ Capa da live';
   if (f.startsWith('video:')) return '🎬 Vídeos';
   if (f.startsWith('imagem:')) return '🖼 Imagens';
@@ -360,16 +362,24 @@ $('#btnFecharNova').onclick = () => $('#novaCena').hidden = true;
 $('#ncTipo').onchange = () => {
   $$('[data-nc]').forEach(el => el.hidden = el.dataset.nc !== $('#ncTipo').value);
   if ($('#ncTipo').value === 'ndi') enviar({ tipo: 'fontesNdi' });
-  if ($('#ncTipo').value === 'captura') pedirCapturas();
+  if ($('#ncTipo').value === 'captura' || $('#ncTipo').value === 'usb') pedirCapturas();
 };
+// (0.1.31) câmera USB: a lista vem junto com as capturas; a câmera cadastrada em Ajustes › Câmeras aparece pelo nome dela
+$('#btnUsb').onclick = e => { e.preventDefault(); pedirCapturas(); };
+function preencherUsb(webcams) {
+  const cad = spec => { try { return CAM.lista.find(c => c.Fonte === spec); } catch { return null; } };
+  $('#ncUsb').innerHTML = webcams.length ? webcams.map(x => { const c = cad(x.spec); return `<option value="${esc(x.spec)}">🎥 ${esc(c ? c.Nome + ' — ' + x.nome : x.nome)}</option>`; }).join('')
+    : '<option value="">Nenhuma câmera USB encontrada (↻ para procurar de novo)</option>';
+}
 // (0.1.8) tela ou janela do computador
-function pedirCapturas() { $('#ncCaptura').innerHTML = '<option value="">procurando…</option>'; enviar({ tipo: 'capturas' }); }
+function pedirCapturas() { $('#ncCaptura').innerHTML = $('#ncUsb').innerHTML = '<option value="">procurando…</option>'; enviar({ tipo: 'capturas' }); }
 $('#btnCaptura').onclick = e => { e.preventDefault(); pedirCapturas(); };
 window.chrome?.webview?.addEventListener('message', ev => {
   const m = ev.data; if (m?.tipo !== 'capturas') return;
   const op = l => l.map(x => `<option value="${esc(x.spec)}">${esc(x.nome)}</option>`).join('');
   $('#ncCaptura').innerHTML = `<optgroup label="Monitor inteiro">${op(m.monitores || [])}</optgroup>` +
     (m.janelas?.length ? `<optgroup label="Uma janela (mesmo coberta por outras; não pode estar minimizada)">${op(m.janelas)}</optgroup>` : '');
+  preencherUsb(m.webcams || []);
 });
 $('#btnNdi').onclick = e => { e.preventDefault(); $('#ncNdi').innerHTML = '<option>procurando…</option>'; enviar({ tipo: 'fontesNdi' }); };
 $('#btnImagem').onclick = e => { e.preventDefault(); enviar({ tipo: 'escolherImagem' }); };
@@ -388,6 +398,7 @@ $('#btnCriar').onclick = () => {
   else if (tipo === 'imagem') { if (!$('#ncImagem').value) return $('#ncErro').textContent = 'Escolha a imagem.'; fonte = 'imagem:' + $('#ncImagem').value; }
   else if (tipo === 'video') { if (!$('#ncVideo').value) return $('#ncErro').textContent = 'Escolha o vídeo.'; fonte = 'video:' + $('#ncVideo').value; }
   else if (tipo === 'cor') fonte = 'cor:' + $('#ncCor').value;
+  else if (tipo === 'usb') { if (!$('#ncUsb').value) return $('#ncErro').textContent = 'Escolha a câmera USB.'; fonte = $('#ncUsb').value; }
   else if (tipo === 'captura') { if (!$('#ncCaptura').value) return $('#ncErro').textContent = 'Escolha o monitor ou a janela.'; fonte = $('#ncCaptura').value; }
   else if (tipo === 'web') {
     let u = $('#ncWeb').value.trim(); if (!u) return $('#ncErro').textContent = 'Digite o endereço da página.';
@@ -396,7 +407,7 @@ $('#btnCriar').onclick = () => {
     if (!$('#ncNome').value.trim()) $('#ncNome').value = nomePagina('|' + u) || 'Página';
   }
   const capNome = () => { const t = $('#ncCaptura').selectedOptions[0]?.textContent || 'Tela'; return t.replace(/\s+\(.*\)$/, '').replace(/ · .*$/, '').slice(0, 40); };
-  const nome = $('#ncNome').value.trim() || (tipo === 'captura' ? capNome() : tipo === 'ndi' ? (ehTelao($('#ncNdi').value) ? 'Telão do MiguelAngelus' : $('#ncNdi').value) : tipo === 'cor' ? 'Cor' : tipo === 'imagem' ? $('#ncImagem').value.split(/[\\/]/).pop() : tipo === 'video' ? $('#ncVideo').value.split(/[\\/]/).pop().replace(/\.[^.]+$/, '') : 'Barras');
+  const nome = $('#ncNome').value.trim() || (tipo === 'usb' ? (CAM.lista.find(c => c.Fonte === fonte)?.Nome || fonte.slice(7)) : tipo === 'captura' ? capNome() : tipo === 'ndi' ? (ehTelao($('#ncNdi').value) ? 'Telão do MiguelAngelus' : $('#ncNdi').value) : tipo === 'cor' ? 'Cor' : tipo === 'imagem' ? $('#ncImagem').value.split(/[\\/]/).pop() : tipo === 'video' ? $('#ncVideo').value.split(/[\\/]/).pop().replace(/\.[^.]+$/, '') : 'Barras');
   enviar({ tipo: 'novaCena', nome, fonte, preencher: $('#ncAjuste').value === 'preencher' });
   $('#novaCena').hidden = true; $('#ncNome').value = '';
 };
@@ -437,12 +448,35 @@ function renderSaida(m) {
   if ($('#ctTrzEstado')) $('#ctTrzEstado').textContent = m.vertical || '';     // (0.1.26) o mesmo andamento na aba ✂ Cortes
   if (!m.aoVivo && !m.gravando && m.vertical && !/^✔/.test(m.vertical)) $('#saidaInfo').textContent = '📱 ' + m.vertical;
   const p = $('#pillSaida'); p.classList.toggle('vivo', m.aoVivo); p.lastElementChild.textContent = m.aoVivo ? 'AO VIVO ' + m.tempoAr : 'Fora do ar';
-  $('#pillGrav').hidden = !m.gravando; $('#pillGrav').lastElementChild.textContent = 'Gravando ' + m.tempoGrav;
+  // (0.1.31) o botão de gravar fica na linha do menu: "● Gravar" / "■ Gravando 00:15:26 · Parar" (faz o papel do aviso Gravando)
+  $('#pillGrav').hidden = true;
+  $('#btnGravarTopo').classList.toggle('on', m.gravando);
+  $('#btnGravarTopo').textContent = m.gravando ? `■ Gravando ${m.tempoGrav} · Parar` : '● Gravar';
 }
-$('#btnGravar').onclick = () => {
+$('#btnGravar').onclick = $('#btnGravarTopo').onclick = () => {
   if (S.gravando && !confirm('Parar a gravação?')) return;
   enviar({ tipo: 'gravar', ligar: !S.gravando });
 };
+// (0.1.31) cópias na linha do menu: Iniciar/Encerrar transmissão e Entrar ao vivo no YouTube. Mostram o mesmo texto e
+// estado do botão de baixo (aparecem e somem com ele) e o clique é o dele (com as mesmas perguntas)
+$$('[data-espelho]').forEach(c => {
+  const o = document.getElementById(c.dataset.espelho); if (!o) return;
+  const copiar = () => {
+    c.textContent = o.textContent; c.disabled = o.disabled; c.title = o.title;
+    c.classList.toggle('on', o.classList.contains('on'));
+    // escondido o botão ou o painel dele (ex.: o do YouTube só aparece com a live pronta)
+    c.hidden = o.hidden || !!o.closest('[hidden]');
+  };
+  c.onclick = () => o.click();
+  new MutationObserver(copiar).observe(o.closest('.pn') || o, { subtree: true, attributes: true, childList: true, characterData: true });
+  copiar();
+});
+// (0.1.31) o menu fica preso no topo: a altura dele vai para o CSS (as colunas do Ao vivo começam logo abaixo)
+{
+  const topo = document.querySelector('header');
+  const medir = () => document.documentElement.style.setProperty('--topo', topo.offsetHeight + 'px');
+  new ResizeObserver(medir).observe(topo); medir();
+}
 $('#btnAr').onclick = () => {
   if (S.aoVivo) { if (confirm('ENCERRAR a transmissão em todas as plataformas?')) enviar({ tipo: 'transmitir', ligar: false }); return; }
   const lig = (SC?.destinos || []).filter(d => d.ligado).map(d => d.nome);
@@ -750,6 +784,9 @@ setTimeout(() => { let s = 'som'; try { s = localStorage.getItem('cast.secAj') |
 const CAM = { lista: [], fontes: [], sel: null, vel: 0.5, mov: '' };
 const PORTAS_PTZ = { 'visca-ip': 52381, udp: 1259, tcp: 5678 };
 const camAtual = () => CAM.lista.find(c => c.Id === CAM.sel);
+// (0.1.31) a fonte da cena que mostra a câmera: NDI (rede) ou webcam:NOME (USB)
+function specCam(c) { return (c?.Fonte || '').startsWith('webcam:') ? c.Fonte : 'ndi:' + (c?.Fonte || ''); }
+const camUsb = c => c?.Protocolo === 'uvc';
 const ptzEnviar = (c, bytes) => c && c.Ip && enviar({ tipo: 'ptz', id: c.Id, bytes });
 function ptzMover(c, dx, dy, forca = 0.5) {
   const vp = Math.max(1, Math.min(0x18, Math.round(1 + forca * 0x17))), vt = Math.max(1, Math.min(0x14, Math.round(1 + forca * 0x13)));
@@ -763,18 +800,27 @@ const ptzIrPara = (c, n) => ptzEnviar(c, [0x81, 0x01, 0x04, 0x3F, 0x02, n & 0x7F
 function renderCameras(m) {
   if (m.lista) CAM.lista = m.lista;
   if (m.fontes) CAM.fontes = m.fontes;
+  if (m.webcams) CAM.webcams = m.webcams;
   if (!CAM.sel || !camAtual()) CAM.sel = CAM.lista[0]?.Id || null;
-  $('#camLista').innerHTML = CAM.lista.map(c => `<button class="mo ${c.Id === CAM.sel ? 'sel' : ''}" data-cam="${esc(c.Id)}"><span>📷 ${esc(c.Nome)}<small>${c.Ip ? esc(c.Ip) : '⚠ falta o IP'} ·${c.Posicoes.length} posições</small></span></button>`).join('')
+  $('#camLista').innerHTML = CAM.lista.map(c => `<button class="mo ${c.Id === CAM.sel ? 'sel' : ''}" data-cam="${esc(c.Id)}"><span>📷 ${esc(c.Nome)}<small>${camUsb(c) ? (c.Ip ? 'USB · PTZ' : 'USB · sem motor') : c.Ip ? esc(c.Ip) : '⚠ falta o IP'} ·${c.Posicoes.length} posições</small></span></button>`).join('')
     || '<p class="dica">Nenhuma câmera ainda.</p>';
   const c = camAtual(); $('#camEdit').hidden = !c;
   if (!c) return;
   if (!m.soPosicoes) {
     $('#camNome').value = c.Nome; $('#camIp').value = c.Ip; $('#camPorta').value = c.Porta; $('#camProto').value = c.Protocolo;
-    const fontes = [...new Set([...(CAM.fontes || []), ...(c.Fonte ? [c.Fonte] : [])])];
-    $('#camFonte').innerHTML = '<option value="">— sem imagem —</option>' + fontes.map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join('');
+    const fontes = [...new Set([...(CAM.fontes || []), ...(c.Fonte && !c.Fonte.startsWith('webcam:') ? [c.Fonte] : [])])];
+    const usbs = [...new Set([...(CAM.webcams || []).map(n => 'webcam:' + n), ...(c.Fonte?.startsWith('webcam:') ? [c.Fonte] : [])])];
+    $('#camFonte').innerHTML = '<option value="">— sem imagem —</option>' + (fontes.length ? '<optgroup label="Na rede (NDI)">' + fontes.map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join('') + '</optgroup>' : '')
+      + (usbs.length ? '<optgroup label="Câmera USB neste computador">' + usbs.map(f => `<option value="${esc(f)}">🎥 ${esc(f.slice(7))}</option>`).join('') + '</optgroup>' : '');
     $('#camFonte').value = c.Fonte || '';
+    camModoUsb();
   }
+  if (camUsb(c) && CAM.uvcPedido !== c.Id) { CAM.uvcPedido = c.Id; $('#camUvcCorpo').innerHTML = '<span class="dica">lendo a câmera…</span>'; enviar({ tipo: 'uvcLer', id: c.Id }); }
+  $('#camUvc').hidden = !camUsb(c);
   $('#camPtz').hidden = !c.Ip; $('#camSemIp').hidden = !!c.Ip;
+  $('#camInvX').checked = !!c.InverterX; $('#camInvY').checked = !!c.InverterY;
+  $('#camSemIp').textContent = camUsb(c) ? 'Esta câmera USB não tem motor (só imagem): o controle PTZ não aparece. Os ajustes de imagem estão logo abaixo.' : '⚠ Falta o IP: sem ele a câmera não se move (posições, roteiro e rastreio). Escolha a imagem NDI e o Cast preenche sozinho, ou digite o IP e salve.';
+  if (!camUsb(c)) $('#camSemIp').style.color = 'var(--av)'; else $('#camSemIp').style.color = '';
   const pos = c.Posicoes.slice().sort((a, b) => a.N - b.N);
   $('#camNPos').textContent = `(${pos.length})`;
   $('#camPos').innerHTML = pos.map(p => `<span class="ptz-p"><button data-ptzir="${p.N}" title="Posição nº ${p.N} da câmera">📍 ${esc(p.Nome)}</button><button class="ptz-x ptz-ren" data-ptzren="${p.N}" title="Trocar o nome">✎</button><button class="ptz-x ptz-del" data-ptzdel="${p.N}" title="Tirar da lista (a câmera continua com ela)">✕</button></span>`).join('') || '<span class="dica">Nenhuma posição na lista.</span>';
@@ -785,15 +831,20 @@ $('#btnNovaCam').onclick = () => enviar({ tipo: 'camNova' });
 $('#btnCamNdi').onclick = () => enviar({ tipo: 'camPedir', ndi: true });
 // (0.1.12) "F2.DP (NDI HX2, 192.168.100.190)": o IP vem do nome da imagem NDI, se o campo está vazio
 const ipDoNdi = f => (/\((?:[^()]*?[,\s])?(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?\)\s*$/.exec(f || '') || [])[1] || '';
+// (0.1.31) câmera USB: some IP, porta e conexão; o motor vai pelo cabo
+function camModoUsb() { const usb = ($('#camFonte').value || '').startsWith('webcam:'); $$('#camEdit .so-rede').forEach(e => e.hidden = usb); $$('#camEdit .so-usb').forEach(e => e.hidden = !usb); }
+$('#camFonte').addEventListener('change', camModoUsb);
 $('#camFonte').addEventListener('change', () => { const ip = ipDoNdi($('#camFonte').value); if (ip && !$('#camIp').value.trim()) { $('#camIp').value = ip; camMsg('IP ' + ip + ' tirado do nome da imagem NDI. Confira e salve.'); } });
 $('#camProto').onchange = () => { $('#camPorta').value = PORTAS_PTZ[$('#camProto').value]; };
 $('#btnCamSalvar').onclick = () => {
   const c = camAtual(); if (!c) return;
+  CAM.uvcPedido = null;
   enviar({ tipo: 'camSalvar', id: c.Id, nome: $('#camNome').value.trim() || 'Câmera', fonte: $('#camFonte').value, ip: $('#camIp').value.trim(), porta: +$('#camPorta').value || PORTAS_PTZ[$('#camProto').value], protocolo: $('#camProto').value });
   camMsg('Câmera salva.');
 };
 $('#btnCamApagar').onclick = () => { const c = camAtual(); if (c && confirm(`Apagar a câmera "${c.Nome}" do Cast? (As posições continuam gravadas na própria câmera.)`)) enviar({ tipo: 'camApagar', id: c.Id }); };
 $('#camVel').oninput = () => CAM.vel = +$('#camVel').value;
+$('#camInvX').onchange = $('#camInvY').onchange = () => { const c = camAtual(); if (!c) return; enviar({ tipo: 'camInverter', id: c.Id, x: $('#camInvX').checked, y: $('#camInvY').checked }); camMsg(`${c.Nome}: esquerda/direita ${$('#camInvX').checked ? 'INVERTIDA' : 'normal'}, cima/baixo ${$('#camInvY').checked ? 'INVERTIDO' : 'normal'}.`); };
 $('#camPtz').addEventListener('pointerdown', e => {
   const c = camAtual(), m = e.target.closest('[data-ptzmov]'), z = e.target.closest('[data-ptzzoom]');
   if (!c || (!m && !z)) return;
@@ -820,7 +871,7 @@ $('#btnCamGuardar').onclick = () => {
   const c = camAtual(); if (!c) return;
   const usados = new Set(c.Posicoes.map(p => p.N)); let n = 20; while (usados.has(n) || (n >= 95 && n <= 99)) n++;
   if (n > 127) return camMsg('A câmera não tem mais números livres para posições.');
-  const nome = (prompt(`Gravar NA CÂMERA a posição em que ela está agora, no nº ${n}.\n(As posições que já estavam na câmera, como as do OBS, não são tocadas.)\n\nNome desta posição (ex.: Altar, Ambão, Coral, Geral):`) || '').trim();
+  const nome = (prompt(camUsb(c) ? `Guardar no Cast a posição em que a câmera USB está agora (pan, tilt e zoom).\n\nNome desta posição (ex.: Altar, Ambão, Coral, Geral):` : `Gravar NA CÂMERA a posição em que ela está agora, no nº ${n}.\n(As posições que já estavam na câmera, como as do OBS, não são tocadas.)\n\nNome desta posição (ex.: Altar, Ambão, Coral, Geral):`) || '').trim();
   if (nome) enviar({ tipo: 'camPosGuardar', id: c.Id, nome });
 };
 $('#btnCamTrazer').onclick = () => {
@@ -835,6 +886,24 @@ $('#btnCamTrazer').onclick = () => {
   }
   enviar({ tipo: 'camPosTrazer', id: c.Id, nums: [...nums] });
 };
+
+// (0.1.31) ajustes de imagem da câmera USB (o Windows guarda na câmera; valem também no OBS e no Meet)
+function renderUvc(m) {
+  const c = camAtual(); if (!c || m.id !== c.Id) return;
+  const i = m.info || {};
+  if (i.erro && !(i.extras || []).length) { $('#camUvcCorpo').innerHTML = `<span class="dica" style="color:var(--av)">${esc(i.erro)}</span>`; return; }
+  $('#camUvcCorpo').innerHTML = (i.extras || []).map(x => `<span>${esc(x.nome)}</span>
+    <input type="range" min="${x.min}" max="${x.max}" step="${x.passo}" value="${x.valor}" data-uvc="${x.id}" ${x.auto ? 'disabled' : ''}>
+    ${x.podeAuto ? `<label class="dica"><input type="checkbox" data-uvcauto="${x.id}" ${x.auto ? 'checked' : ''}> automático</label>` : '<span></span>'}
+    <button class="peq" data-uvcpad="${x.id}" title="Voltar ao padrão da câmera">↺</button>`).join('') || '<span class="dica">Esta câmera não informa ajustes de imagem.</span>';
+}
+$('#camUvcCorpo').addEventListener('change', e => {
+  const c = camAtual(); if (!c) return;
+  const r = e.target.closest('[data-uvc]'), a = e.target.closest('[data-uvcauto]');
+  if (r) enviar({ tipo: 'uvcAjustar', id: c.Id, extra: r.dataset.uvc, valor: +r.value, auto: false });
+  if (a) { const rr = $(`#camUvcCorpo [data-uvc="${a.dataset.uvcauto}"]`); enviar({ tipo: 'uvcAjustar', id: c.Id, extra: a.dataset.uvcauto, valor: rr ? +rr.value : null, auto: a.checked }); }
+});
+$('#camUvcCorpo').addEventListener('click', e => { const b = e.target.closest('[data-uvcpad]'), c = camAtual(); if (b && c) enviar({ tipo: 'uvcAjustar', id: c.Id, extra: b.dataset.uvcpad, acao: 'padrao' }); });
 
 // câmera que segue: escolher uma câmera da lista preenche a imagem (NDI), o IP e a porta
 function renderRtCameras() {

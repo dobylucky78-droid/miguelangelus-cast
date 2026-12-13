@@ -448,7 +448,7 @@ namespace MiguelAngelusCast
             {
                 var dur = Cortes.Duracao(origem);
                 var args = $"-hide_banner -loglevel error -stats_period 2 -stats -y -i \"{origem}\" -map 0:v:0 -map 0:a:0? {Transmissor.ArgsVideo(cod, 2500)} -c:a aac -b:a 128k -movflags +faststart \"{destino}\"";
-                using var p = new Process { StartInfo = new ProcessStartInfo(Transmissor.Ffmpeg, args) { UseShellExecute = false, RedirectStandardError = true, CreateNoWindow = true } };
+                using var p = new Process { StartInfo = new ProcessStartInfo(Transmissor.FfmpegPara(cod), args) { UseShellExecute = false, RedirectStandardError = true, CreateNoWindow = true } };
                 p.Start(); try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
                 string linha;
                 while ((linha = p.StandardError.ReadLine()) != null)

@@ -12,8 +12,7 @@ const ccCams = () => CAM.lista.filter(c => c.Ip);
 // a câmera da cena: a escolhida; se nenhuma, a câmera cuja imagem (NDI) é a fonte principal da cena
 function ccSugerida(c) {
   if (c.camera) return c.camera;
-  const f = (c.fonte || '').startsWith('ndi:') ? c.fonte.slice(4) : null;
-  return (f && ccCams().find(x => x.Fonte === f)?.Id) || '';
+  return (c.fonte && ccCams().find(x => x.Fonte && specCam(x) === c.fonte)?.Id) || '';   // (0.1.31) NDI ou USB
 }
 const ccCamAtual = () => CAM.lista.find(x => x.Id === $('#cmCam').value);
 

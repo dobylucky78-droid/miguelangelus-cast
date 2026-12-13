@@ -211,8 +211,21 @@ static void Falhou(string arq) { lock (falhou) { falhou.Add(arq); try { File.Wri
 
         static void Gravar(string args, string parcial, string destino, double dur, string rotulo, CancellationToken ct, Action mudou)
         {
+            try { GravarUmaVez(args, parcial, destino, dur, rotulo, ct, mudou); }
+            catch (Exception e) when (!(e is OperationCanceledException))
+            {
+                // (13/12/2026) a NVIDIA não abriu (driver velho, placa ocupada…): faz de novo pelo processador, mais devagar, mas sai
+                var nv = Transmissor.ArgsVideo("h264_nvenc", 8000);
+                if (!args.Contains(nv)) throw;
+                Registro.Info("versão em pé: a NVIDIA não gravou; tentando de novo pelo processador (OpenH264)");
+                GravarUmaVez(args.Replace(nv, Transmissor.ArgsVideo("libopenh264", 8000)), parcial, destino, dur, rotulo + " (pelo processador)", ct, mudou);
+            }
+        }
+
+        static void GravarUmaVez(string args, string parcial, string destino, double dur, string rotulo, CancellationToken ct, Action mudou)
+        {
             Estado = rotulo; mudou?.Invoke();
-            using var p = Abrir(args, false, Path.GetTempPath());
+            using var p = Abrir(args, false, Path.GetTempPath(), args.Contains("h264_nvenc") ? Transmissor.FfmpegPara("h264_nvenc") : null);
             string linha;
             while ((linha = p.StandardError.ReadLine()) != null)
             {
@@ -238,9 +251,9 @@ static void Falhou(string arq) { lock (falhou) { falhou.Add(arq); try { File.Wri
             return "asetpts=PTS-STARTPTS";
         }
 
-        static Process Abrir(string args, bool saida, string pasta = null)
+        static Process Abrir(string args, bool saida, string pasta = null, string exe = null)
         {
-            var p = new Process { StartInfo = new ProcessStartInfo(Transmissor.Ffmpeg, args) { UseShellExecute = false, RedirectStandardOutput = saida, RedirectStandardError = !saida, CreateNoWindow = true, WorkingDirectory = pasta ?? "" } };
+            var p = new Process { StartInfo = new ProcessStartInfo(exe ?? Transmissor.Ffmpeg, args) { UseShellExecute = false, RedirectStandardOutput = saida, RedirectStandardError = !saida, CreateNoWindow = true, WorkingDirectory = pasta ?? "" } };
             p.Start();
             try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
             return p;

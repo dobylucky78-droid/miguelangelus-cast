@@ -380,6 +380,7 @@ namespace MiguelAngelusCast.Motor
                   : spec.StartsWith("selo:") ? new FonteSelo(spec.Substring(5))
                   : spec.StartsWith("fundo:") ? new FonteFundo(spec.Substring(6), Cfg.Largura, Cfg.Altura)
                   : spec.StartsWith("video:") ? new FonteVideo(spec.Substring(6), Cfg.Largura, Cfg.Altura, Cfg.Qps)
+                  : spec.StartsWith("webcam:") ? new FonteWebcam(spec.Substring(7), Cfg.Largura, Cfg.Altura, Cfg.Qps)
                   : spec.StartsWith("capa:") ? new FonteCapa(spec.Substring(5), Cfg.Largura, Cfg.Altura)
                   : Fonte.Criar(spec);
                 fontes[spec] = f;

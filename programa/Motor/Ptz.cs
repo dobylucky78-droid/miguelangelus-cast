@@ -41,6 +41,15 @@ namespace MiguelAngelusCast.Motor
         public int Porta { get; set; } = 5678;
         public string Protocolo { get; set; } = "tcp";
         public List<Posicao> Posicoes { get; set; } = new List<Posicao>();
+        // (0.1.31) câmera USB (Protocolo "uvc", Fonte "webcam:NOME"): ela não guarda posições, o Cast guarda (nº → pan, tilt, zoom)
+        public Dictionary<string, int[]> Memoria { get; set; } = new Dictionary<string, int[]>();
+        // (0.1.31) câmera virada para quem opera (ou de cabeça para baixo): ◀▶ / ▲▼ trocados nas setas e no joystick
+        public bool InverterX { get; set; }
+        public bool InverterY { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore] public bool Usb => Protocolo == "uvc";
+        [System.Text.Json.Serialization.JsonIgnore] public string Dispositivo => (Fonte ?? "").StartsWith("webcam:") ? Fonte.Substring(7) : "";
+        // a fonte da cena que mostra esta câmera
+        [System.Text.Json.Serialization.JsonIgnore] public string SpecCena => (Fonte ?? "").StartsWith("webcam:") ? Fonte : "ndi:" + Fonte;
     }
 
     public static class Cameras
@@ -56,7 +65,7 @@ namespace MiguelAngelusCast.Motor
                 if (File.Exists(arquivo))
                 {
                     var l = JsonSerializer.Deserialize<List<CameraCfg>>(File.ReadAllText(arquivo)) ?? new List<CameraCfg>();
-                    foreach (var c in l) if (string.IsNullOrWhiteSpace(c.Ip)) c.Ip = IpDoNdi(c.Fonte);   // (0.1.12)
+                    foreach (var c in l) { if (string.IsNullOrWhiteSpace(c.Ip)) c.Ip = IpDoNdi(c.Fonte); c.Memoria ??= new Dictionary<string, int[]>(); }   // (0.1.12)
                     return l;
                 }
             }
@@ -79,6 +88,8 @@ namespace MiguelAngelusCast.Motor
         }
         public static CameraCfg Achar(string id) => Lista.FirstOrDefault(c => c.Id == id);
         public static CameraCfg PorFonte(string fonteNdi) => Lista.FirstOrDefault(c => c.Fonte == fonteNdi && !string.IsNullOrWhiteSpace(c.Ip));
+        // (0.1.31) a câmera cadastrada que aparece nesta fonte de cena ("ndi:…" ou "webcam:…")
+        public static CameraCfg PorSpec(string spec) => Lista.FirstOrDefault(c => !string.IsNullOrEmpty(c.Fonte) && c.SpecCena == spec);
 
         public static int PortaPadrao(string protocolo) => protocolo == "visca-ip" ? 52381 : protocolo == "udp" ? 1259 : 5678;
         public const int PrimeiraNova = 20;
@@ -99,8 +110,22 @@ namespace MiguelAngelusCast.Motor
         static uint seq;
 
         // (0.1.14) qualquer comando de fora (controle, joystick, roteiro, posição) interrompe o movimento programado da câmera
-        public static Task<string> Enviar(CameraCfg c, byte[] cmd) { MovimentoPtz.Soltar(c?.Id); return EnviarDoMovimento(c, cmd); }
-        internal static Task<string> EnviarDoMovimento(CameraCfg c, byte[] cmd) => Enviar(c?.Ip, c?.Porta ?? 0, c?.Protocolo, cmd);
+        public static Task<string> Enviar(CameraCfg c, byte[] cmd)
+        {
+            MovimentoPtz.Soltar(c?.Id);
+            // (0.1.31) inverter: só o movimento contínuo (setas, joystick); posições salvas não mudam
+            if (c != null && (c.InverterX || c.InverterY) && cmd != null && cmd.Length >= 9 && cmd[1] == 0x01 && cmd[2] == 0x06 && cmd[3] == 0x01)
+            {
+                cmd = (byte[])cmd.Clone();
+                static byte Troca(byte d) => d == 1 ? (byte)2 : d == 2 ? (byte)1 : d;
+                if (c.InverterX) cmd[6] = Troca(cmd[6]);
+                if (c.InverterY) cmd[7] = Troca(cmd[7]);
+            }
+            return EnviarDoMovimento(c, cmd);
+        }
+        internal static Task<string> EnviarDoMovimento(CameraCfg c, byte[] cmd) => c != null && c.Usb
+            ? (Uvc.Da(c.Dispositivo)?.Visca(c, cmd) ?? Task.FromResult("câmera USB sem dispositivo"))
+            : Enviar(c?.Ip, c?.Porta ?? 0, c?.Protocolo, cmd);
 
         public static Task<string> Enviar(string ip, int porta, string protocolo, byte[] cmd) => Task.Run(() =>
         {
@@ -184,6 +209,7 @@ namespace MiguelAngelusCast.Motor
         static async Task<byte[]> Perguntar(CameraCfg c, byte[] cmd)
         {
             if (c == null || string.IsNullOrWhiteSpace(c.Ip)) return null;
+            if (c.Usb) { var u = Uvc.Da(c.Dispositivo); return u == null ? null : await u.Responder(cmd).ConfigureAwait(false); }
             int porta = c.Porta > 0 ? c.Porta : Cameras.PortaPadrao(c.Protocolo);
             await umaPergunta.WaitAsync().ConfigureAwait(false);
             try

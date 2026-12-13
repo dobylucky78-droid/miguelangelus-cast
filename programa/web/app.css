@@ -124,6 +124,9 @@ main{padding:16px 20px;max-width:1600px;margin:0 auto}
 .ptz-pad button:active,.ptz-zoom button:active{background:var(--ac);color:var(--onac)}
 .ptz-zoom{display:flex;flex-direction:column;gap:6px;user-select:none;touch-action:none}
 .ptz-pos{flex:1;min-width:240px}
+.uvc-grade{display:grid;grid-template-columns:minmax(110px,auto) 1fr auto auto;gap:6px 10px;align-items:center;margin-top:8px}
+.uvc-grade input[type=range]{width:100%}
+.uvc-grade .dica{white-space:nowrap}
 .ptz-lista-pos{display:flex;flex-wrap:wrap;gap:6px}
 .ptz-p{display:inline-flex;position:relative}
 .ptz-p .ptz-x{display:none;position:absolute;top:-10px;z-index:3;padding:0 6px;min-height:0;font-size:11px;line-height:18px;border-radius:9px}
@@ -492,3 +495,22 @@ dialog.ct-apagar .ap-op.off{opacity:.45}
 .ct-fala.sug .t{color:var(--ac)}
 .ct-fala.marcada{background:var(--acx);outline:1px solid var(--ac)}
 .ct-fala .x[contenteditable="true"]{outline:1px dashed var(--ac);background:var(--pn);cursor:text}
+/* (0.1.31) menu preso no topo (todas as telas) e o botão de gravar na linha do menu */
+header{position:sticky;top:0;z-index:60}
+#btnGravarTopo{min-height:30px;padding:2px 12px;border-radius:20px;font-size:12px}
+#btnGravarTopo.on{background:var(--vivox);border-color:var(--vivo);color:var(--vivo);font-weight:600}
+/* (0.1.31) Ao vivo em duas colunas na tela larga: telas + cenas à esquerda, roteiro preso à direita.
+   As telas (Preview/Programa) ficam presas embaixo do menu; só as cenas e o roteiro rolam. */
+@media (min-width:1500px){
+  main:has(> section[data-tela="mesa"]:not([hidden])){max-width:none}
+  section[data-tela="mesa"]{display:grid;grid-template-columns:minmax(0,1fr) clamp(380px,24vw,480px);column-gap:16px;align-items:start}
+  section[data-tela="mesa"] > *{grid-column:1}
+  section[data-tela="mesa"] > .monitores{position:sticky;top:var(--topo,60px);z-index:20;background:var(--bg);padding:10px 0 8px;margin-top:-10px}
+  section[data-tela="mesa"] > #rotVivo{grid-column:2;grid-row:1 / span 40;position:sticky;top:calc(var(--topo,60px) + 6px);margin-top:0;
+    height:calc(100vh - var(--topo,60px) - 28px);display:flex;flex-direction:column}
+  #rotVivo .rvlista{flex:1 1 auto;max-height:none;min-height:120px}
+}@media (min-width:1500px){#rotVivo > .rot{align-items:flex-start}#rotVivo > .rot > span:last-child{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}}
+#btnArTopo,#ytVivoTopo{min-height:30px;padding:2px 12px;border-radius:20px;font-size:12px}
+#btnArTopo.on{background:var(--vivo)!important;border-color:var(--vivo)!important;color:#fff!important;font-weight:600}
+#ytVivoTopo{background:var(--vivo);border-color:var(--vivo);color:#fff;font-weight:600}
+#ytVivoTopo.on{background:var(--vivox);color:var(--vivo)}

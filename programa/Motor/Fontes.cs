@@ -42,6 +42,7 @@ namespace MiguelAngelusCast.Motor
             if (spec.StartsWith("fundo:")) return new FonteFundo(spec.Substring(6), 1920, 1080);
             if (spec.StartsWith("tela:") || spec.StartsWith("janela:")) return new FonteCaptura(spec);
             if (spec.StartsWith("web:")) return new FonteNavegador(spec);
+            if (spec.StartsWith("webcam:")) return new FonteWebcam(spec.Substring(7), 1920, 1080, 30);
             return new FonteBarras();
         }
     }
