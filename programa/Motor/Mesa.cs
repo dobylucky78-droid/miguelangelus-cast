@@ -34,6 +34,15 @@ namespace MiguelAngelusCast.Motor
         public bool MovVaiVolta { get; set; }        // vai e volta até a cena sair do ar
     }
 
+    // (0.1.33) uma cena pedida pela aba 🎓 Treinamento: Tipo "janela" (Fonte = janela:…), "eu" (só a câmera) ou "celular"
+    public sealed class CenaTreino
+    {
+        public string Chave { get; set; }
+        public string Nome { get; set; }
+        public string Fonte { get; set; }
+        public string Tipo { get; set; } = "janela";
+    }
+
     // Uma fonte de som da cena: "mesa" (a entrada dos Ajustes › Som), "video" (o som dos vídeos) ou "entrada"
     // (outra entrada do Windows: microfone USB, outra placa ou o som do computador "loop:…")
     public sealed class SomFonte
@@ -61,6 +70,7 @@ namespace MiguelAngelusCast.Motor
         public int Opacidade { get; set; } = 100;
         public bool Ligada { get; set; } = true;
         public bool Atras { get; set; }            // (0.1.4) atrás da fonte principal (fundo)
+        public bool Celular { get; set; }          // (0.1.33) moldura de celular em volta (tela do celular nos treinamentos)
     }
 
     public sealed class MesaCfg
@@ -222,7 +232,7 @@ namespace MiguelAngelusCast.Motor
                 Camadas = o.Camadas.Select(k => new Camada
                 {
                     Id = "k" + Guid.NewGuid().ToString("N").Substring(0, 8), Nome = k.Nome, Fonte = k.Fonte, X = k.X, Y = k.Y, L = k.L, A = k.A,
-                    Preencher = k.Preencher, Moldura = k.Moldura, Opacidade = k.Opacidade, Ligada = k.Ligada, Atras = k.Atras
+                    Preencher = k.Preencher, Moldura = k.Moldura, Opacidade = k.Opacidade, Ligada = k.Ligada, Atras = k.Atras, Celular = k.Celular
                 }).ToList()
             };
             Cfg.Cenas.Insert(i + 1, copia);
@@ -299,6 +309,94 @@ namespace MiguelAngelusCast.Motor
             if (gravar) { LimparFontes(); Salvar(); }
             Avisar();
         });
+        // ---------- (0.1.33) 🎓 Treinamento online ----------
+        // As cenas do treinamento têm id "trn-…", ficam no grupo 🎓 Treinamento e não levam as camadas "em todas as cenas"
+        // da igreja (SemSobrepor). Cada cena de janela leva duas camadas próprias: 👤 eu (a câmera, num canto) e
+        // 📱 celular (com a moldura); os botões da aba ligam e desligam as duas em todas as cenas do treinamento de uma vez.
+        public const string TrnEu = "trn-eu", TrnCel = "trn-cel", TrnLogo = "trn-logo", TrnSelo = "trn-selo";
+        static readonly float[] RetComCelular = { 0, 0, .755f, 1 };
+             // com o celular à direita, a janela encolhe para a esquerda
+        public void TreinoMontar(List<CenaTreino> lista, string eu, string cel, string logo = null, string selo = null) => Fazer(() =>
+        {
+            var velhas = Cfg.Cenas.Where(c => c.Id.StartsWith("trn-")).ToList();
+            Camada Modelo(string id) => velhas.SelectMany(c => c.Camadas).FirstOrDefault(k => k.Id == id);
+            var mEu = Modelo(TrnEu); var mCel = velhas.Where(c => c.Fonte?.StartsWith("janela:") == true).SelectMany(c => c.Camadas).FirstOrDefault(k => k.Id == TrnCel);
+            bool euOn = mEu?.Ligada ?? true, celOn = mCel?.Ligada ?? false, logoOn = Modelo(TrnLogo)?.Ligada ?? false, seloOn = Modelo(TrnSelo)?.Ligada ?? true;
+            // 🏛 logo da paróquia e 🏷 selo do Cast, pequenos, lado a lado no canto de cima à direita (acima do celular)
+            void Marcas(CenaCfg c, bool janelaComCel)
+            {
+                if (!string.IsNullOrWhiteSpace(logo)) c.Camadas.Add(new Camada { Id = TrnLogo, Nome = "🏛 Logo", Fonte = "imagem:" + logo, X = .765f, Y = .018f, L = .075f, A = .08f, Opacidade = 100, Ligada = logoOn });
+                if (!string.IsNullOrWhiteSpace(selo)) c.Camadas.Add(new Camada { Id = TrnSelo, Nome = "🏷 Selo do Cast", Fonte = "imagem:" + selo, X = .843f, Y = .03f, L = .147f, A = .055f, Opacidade = 100, Ligada = seloOn });
+            }
+            var fundoAntes = mEu?.Fonte != null && mEu.Fonte.StartsWith("recorte:") && mEu.Fonte.Contains('|') ? mEu.Fonte.Substring(8, mEu.Fonte.IndexOf('|') - 8) : null;
+            Camada CamEu(bool ligada) => new Camada { Id = TrnEu, Nome = "👤 Eu", Fonte = fundoAntes != null ? "recorte:" + fundoAntes + "|" + eu : eu, X = mEu?.X ?? .015f, Y = mEu?.Y ?? .725f, L = mEu?.L ?? .19f, A = mEu?.A ?? .255f, Preencher = true, Moldura = true, Opacidade = 100, Ligada = ligada };
+            Camada CamCel(float x, float y, float l, float a, bool ligada) => new Camada { Id = TrnCel, Nome = "📱 Celular", Fonte = cel, X = x, Y = y, L = l, A = a, Preencher = true, Opacidade = 100, Ligada = ligada, Celular = true };
+            var manter = new HashSet<string>();
+            foreach (var t in lista ?? new List<CenaTreino>())
+            {
+                if (string.IsNullOrWhiteSpace(t?.Chave)) continue;
+                var id = "trn-" + t.Chave.Trim(); manter.Add(id);
+                var c = Cena(id); if (c == null) { c = new CenaCfg { Id = id }; Cfg.Cenas.Add(c); }
+                c.Nome = "🎓 " + (string.IsNullOrWhiteSpace(t.Nome) ? t.Chave : t.Nome.Trim());
+                c.SemSobrepor = true; c.Ret = null; c.Camadas = new List<Camada>();
+                if (t.Tipo == "eu") { c.Fonte = string.IsNullOrWhiteSpace(eu) ? "barras" : fundoAntes != null ? "recorte:" + fundoAntes + "|" + eu : eu; c.Preencher = true; Marcas(c, false); }
+                else if (t.Tipo == "celular")
+                {
+                    c.Fonte = "cor:#1b1b20"; c.Preencher = false;
+                    if (!string.IsNullOrWhiteSpace(cel)) c.Camadas.Add(CamCel(.3f, .03f, .4f, .94f, true));
+                    if (!string.IsNullOrWhiteSpace(eu)) c.Camadas.Add(CamEu(euOn));
+                    Marcas(c, false);
+                }
+                else
+                {
+                    c.Fonte = t.Fonte; c.Preencher = false;
+                    if (!string.IsNullOrWhiteSpace(cel))
+                    {
+                        c.Camadas.Add(CamCel(mCel?.X ?? .765f, mCel?.Y ?? .125f, mCel?.L ?? .225f, mCel?.A ?? .865f, celOn));
+                        if (celOn) c.Ret = RetComCelular.ToArray();
+                    }
+                    if (!string.IsNullOrWhiteSpace(eu)) c.Camadas.Add(CamEu(euOn));
+                    Marcas(c, celOn && !string.IsNullOrWhiteSpace(cel));
+                }
+            }
+            // as que saíram da lista vão embora (menos a que está no ar)
+            Cfg.Cenas.RemoveAll(c => c.Id.StartsWith("trn-") && !manter.Contains(c.Id) && c.Id != Cfg.Programa && c.Id != para);
+            Registro.Info($"treinamento: {manter.Count} cenas montadas");
+            verCamadas++; LimparFontes(); Salvar(); Avisar();
+        });
+        public void TreinoLigar(string qual, bool ligada, string fundo = null) => Fazer(() =>
+        {
+            string id = qual switch { "cel" => TrnCel, "logo" => TrnLogo, "selo" => TrnSelo, _ => TrnEu };
+            if (qual == "fundo")
+            {
+                // 🌄 a camada 👤 passa a ser a câmera recortada, com o fundo escolhido (e volta a ser a câmera pura)
+                foreach (var k in Cfg.Cenas.Where(c => c.Id.StartsWith("trn-")).SelectMany(c => c.Camadas).Where(k => k.Id == TrnEu))
+                {
+                    var cam = k.Fonte.StartsWith("recorte:") && k.Fonte.Contains('|') ? k.Fonte.Substring(k.Fonte.IndexOf('|') + 1) : k.Fonte;
+                    k.Fonte = ligada ? "recorte:" + (string.IsNullOrWhiteSpace(fundo) ? "desfoque" : fundo) + "|" + cam : cam;
+                }
+                // a cena "Só eu" (a câmera é a própria cena) também
+                foreach (var c in Cfg.Cenas.Where(c => c.Id == "trn-so-eu" && !string.IsNullOrEmpty(c.Fonte) && c.Fonte != "barras"))
+                {
+                    var cam = c.Fonte.StartsWith("recorte:") && c.Fonte.Contains('|') ? c.Fonte.Substring(c.Fonte.IndexOf('|') + 1) : c.Fonte;
+                    c.Fonte = ligada ? "recorte:" + (string.IsNullOrWhiteSpace(fundo) ? "desfoque" : fundo) + "|" + cam : cam;
+                }
+                verCamadas++; LimparFontes(); Salvar(); Avisar();
+                return;
+            }
+            foreach (var c in Cfg.Cenas.Where(c => c.Id.StartsWith("trn-")))
+            {
+                var k = c.Camadas.FirstOrDefault(x => x.Id == id); if (k == null) continue;
+                if (id == TrnCel && c.Fonte?.StartsWith("janela:") != true) continue;   // na cena "só o celular" ele fica sempre
+                k.Ligada = ligada;
+                if (id == TrnCel)
+                {
+                    c.Ret = ligada ? RetComCelular.ToArray() : null;
+                }
+            }
+            verCamadas++; Salvar(); Avisar();
+        });
+
         static float[] Limpar(float[] r)
         {
             if (r == null || r.Length != 4) return null;
@@ -316,7 +414,7 @@ namespace MiguelAngelusCast.Motor
             k.Opacidade = Math.Clamp(k.Opacidade, 0, 100);
             return k;
         }).ToList();
-        static object Js(Camada k) => new { id = k.Id, nome = k.Nome, fonte = k.Fonte, x = k.X, y = k.Y, l = k.L, a = k.A, preencher = k.Preencher, moldura = k.Moldura, opacidade = k.Opacidade, ligada = k.Ligada, atras = k.Atras };
+        static object Js(Camada k) => new { id = k.Id, nome = k.Nome, fonte = k.Fonte, x = k.X, y = k.Y, l = k.L, a = k.A, preencher = k.Preencher, moldura = k.Moldura, opacidade = k.Opacidade, ligada = k.Ligada, atras = k.Atras, celular = k.Celular };
 
         CenaCfg Cena(string id) => Cfg.Cenas.FirstOrDefault(c => c.Id == id);
 
@@ -382,6 +480,7 @@ namespace MiguelAngelusCast.Motor
                   : spec.StartsWith("video:") ? new FonteVideo(spec.Substring(6), Cfg.Largura, Cfg.Altura, Cfg.Qps)
                   : spec.StartsWith("webcam:") ? new FonteWebcam(spec.Substring(7), Cfg.Largura, Cfg.Altura, Cfg.Qps)
                   : spec.StartsWith("capa:") ? new FonteCapa(spec.Substring(5), Cfg.Largura, Cfg.Altura)
+                  : spec.StartsWith("recorte:") ? new FonteRecorte(spec, s => { var fc = FontePara(s); return (fc, Ler(fc)); })   // (0.1.33) 🌄 fundo atrás de mim
                   : Fonte.Criar(spec);
                 fontes[spec] = f;
             }
@@ -391,7 +490,8 @@ namespace MiguelAngelusCast.Motor
         {
             var usadas = new HashSet<string>(Cfg.Cenas.Select(c => c.Fonte ?? "barras")
                 .Concat(Cfg.Cenas.SelectMany(c => c.Camadas ?? new List<Camada>()).Select(k => k.Fonte))
-                .Concat(Cfg.Sobrepor.Select(k => k.Fonte)));
+                .Concat(Cfg.Sobrepor.Select(k => k.Fonte))
+                .SelectMany(s => s != null && s.StartsWith("recorte:") && s.Contains('|') ? new[] { s, s.Substring(s.IndexOf('|') + 1) } : new[] { s }));   // a câmera de dentro do recorte
             foreach (var k in fontes.Keys.Where(k => !usadas.Contains(k)).ToList()) { lidas.Remove(fontes[k]); pms.Remove(fontes[k]); ampliados.Remove(fontes[k]); fontes[k].Dispose(); fontes.Remove(k); }
         }
 
@@ -470,6 +570,17 @@ namespace MiguelAngelusCast.Motor
             if (fk.Estado != "ok") return;                             // câmera ainda procurando: não desenha uma caixa preta
             var ik = Ler(fk);
             var rr = Ret(k.X, k.Y, k.L, k.A);
+            bool preencher = k.Preencher;
+            if (k.Celular)
+            {
+                // (0.1.33) a caixa é o aparelho inteiro, na proporção de um celular de 6,1" (70,6 × 146,6 mm);
+                // a tela fica dentro, com a borda fina, e a imagem cobre a tela toda
+                float prop = 70.6f / 146.6f, bw = rr.Width, bh = rr.Height;
+                if (bw / bh > prop) bw = bh * prop; else bh = bw / prop;
+                float t = bw * 0.034f, bx = rr.X + (rr.Width - bw) / 2, by = rr.Y + (rr.Height - bh) / 2;
+                rr = new System.Drawing.Rectangle((int)Math.Round(bx + t), (int)Math.Round(by + t), (int)Math.Round(bw - 2 * t), (int)Math.Round(bh - 2 * t));
+                preencher = true;
+            }
             if (fk is FonteFundo && !ik.TemAlfa && (ik.L != rr.Width || ik.A != rr.Height))
             {
                 if (!ampliados.TryGetValue(fk, out var am) || am.seq != fk.Seq || am.r.Size != rr.Size)
@@ -481,8 +592,10 @@ namespace MiguelAngelusCast.Motor
                 ik = am.img;
             }
             if (ik.TemAlfa) ik = PreMultiplicada(fk, ik);
-            var feito = Desenho.AjustarEm(ik, destino, rr, k.Preencher, (int)Math.Round(k.Opacidade * 2.56));
-            if (k.Moldura && !feito.IsEmpty) Desenho.Moldura(destino, feito, Math.Max(2, Cfg.Largura / 480));
+            var antes = k.Celular ? Desenho.Copiar(destino, rr) : null;   // para recortar os cantos redondos da tela
+            var feito = Desenho.AjustarEm(ik, destino, rr, preencher, (int)Math.Round(k.Opacidade * 2.56));
+            if (k.Celular) Desenho.Celular(destino, rr, antes);
+            else if (k.Moldura && !feito.IsEmpty) Desenho.Moldura(destino, feito, Math.Max(2, Cfg.Largura / 480));
         }
 
         unsafe void Rodar()

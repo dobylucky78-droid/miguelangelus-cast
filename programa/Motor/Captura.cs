@@ -99,6 +99,7 @@ namespace MiguelAngelusCast.Motor
                 proxBusca = DateTime.Now.AddSeconds(hwnd == IntPtr.Zero ? 1 : 3);
                 var p = alvo.Split('|'); string proc = p[0], tit = p.Length > 1 ? p[1] : "";
                 var achada = Janelas().Where(j => string.Equals(j.processo, proc, StringComparison.OrdinalIgnoreCase))
+                    .Where(j => !j.titulo.EndsWith("— Saída"))      // (0.1.33) a janela 🖥 Saída do Cast não é a janela do Cast
                     .OrderByDescending(j => tit != "" && j.titulo.Contains(tit, StringComparison.OrdinalIgnoreCase))
                     .ThenByDescending(j => j.area).Select(j => j.hwnd).FirstOrDefault();
                 if (achada != hwnd && achada != IntPtr.Zero) Registro.Info("captura: janela de " + proc);

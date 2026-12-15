@@ -112,6 +112,7 @@ function cmLinha(k, i, n) {
       <span class="cm-cantos" title="Levar para um canto">${['↖', '↗', '↙', '↘'].map((s, j) => `<button class="peq" data-canto="${j}">${s}</button>`).join('')}<button class="peq" data-canto="c" title="No meio">▪</button>${fundo ? '<button class="peq" data-canto="t" title="Tela toda">⛶</button>' : ''}</span>
       ${fundo ? '' : `<select data-c="preencher" title="Caber = imagem inteira · Preencher = cobre a caixa e corta as sobras"><option value="0">Caber</option><option value="1" ${k.preencher ? 'selected' : ''}>Preencher</option></select>`}
       <label class="ck2" title="Fio claro em volta (bom para a câmera no canto)"><input type="checkbox" data-c="moldura" ${k.moldura ? 'checked' : ''}>Moldura</label>
+      ${fundo ? '' : `<label class="ck2" title="(0.1.33) Desenha um celular em volta: bom para a tela do celular (página do MiguelAngelus no celular, NDI HX Capture, scrcpy)"><input type="checkbox" data-c="celular" ${k.celular ? 'checked' : ''}>📱 Celular</label>`}
       <label class="cm-op" title="Transparência">Opac. <input type="range" min="10" max="100" step="5" value="${k.opacidade ?? 100}" data-c="opacidade"><b>${k.opacidade ?? 100}%</b></label>
       <span class="linha cm-ord"><button class="peq" data-a="tras" title="Mais para trás" ${i === 0 ? 'disabled' : ''}>▲</button><button class="peq" data-a="frente" title="Mais para a frente" ${i === n - 1 ? 'disabled' : ''}>▼</button><button class="peq" data-a="tirar" title="Tirar esta camada">✕</button></span>
     </div>`;
@@ -158,7 +159,7 @@ function cmCampo(e, gravar) {
   const el = e.target.closest('[data-c]'), linha = e.target.closest('.cm-linha'); if (!el || !linha) return;
   const k = cmAchar(linha.dataset.k); if (!k) return;
   const c = el.dataset.c;
-  if (c === 'ligada' || c === 'moldura') k[c] = el.checked;
+  if (c === 'ligada' || c === 'moldura' || c === 'celular') k[c] = el.checked;
   else if (c === 'preencher') k.preencher = el.value === '1';
   else if (c === 'opacidade') { k.opacidade = +el.value; el.nextElementSibling.textContent = el.value + '%'; }
   else if (c === 'fcor' || c === 'fcorx' || c === 'fef') {
@@ -217,7 +218,7 @@ window.addEventListener('pointercancel', cmFimLista);
 
 // ---------- pôr por cima ----------
 function cmNova(fonte, extra) {
-  const k = Object.assign({ id: cmId(), nome: '', fonte, x: 0, y: 0, l: .3, a: .3, preencher: false, moldura: false, opacidade: 100, ligada: true, atras: false }, extra);
+  const k = Object.assign({ id: cmId(), nome: '', fonte, x: 0, y: 0, l: .3, a: .3, preencher: false, moldura: false, opacidade: 100, ligada: true, atras: false, celular: false }, extra);
   if (k.atras) CM.camadas.unshift(k); else CM.camadas.push(k);
   CM.sel = k.id;
   return k;
@@ -229,6 +230,10 @@ $$('#camadas [data-add]').forEach(b => b.onclick = () => {
   if (t === 'web') { $('#cmWebBox').hidden = false; $('#cmWeb').focus(); return; }
   if (t === 'imagem') return enviar({ tipo: 'escolherImagemCamada' });
   if (t === 'selo') { const k = cmNova('selo:aovivo', { l: .15, a: .15 * 150 / 560 * 16 / 9 }); cmCanto(k, 0); return cmMudou(); }
+  // (0.1.33) Via Sacra: a tarja embaixo (tela toda de largura) e a pintura da estação no canto; o banco de imagens
+  if (t === 'estacao-tarja') { const a = 220 / 1920 * 16 / 9; cmNova('estacao:tarja', { nome: '✝ Tarja da Via Sacra', l: 1, a, preencher: true, y: 1 - a - .02 }); return cmMudou(); }
+  if (t === 'estacao-imagem') { const k = cmNova('estacao:imagem', { nome: '✝ Imagem da estação', l: .22, a: .22 * 1200 / 900 * 16 / 9 }); cmCanto(k, 1); return cmMudou(); }
+  if (t === 'banco') return abrirBanco('camada');
   const p = E.marcas?.[t];
   if (!p) return alert(t === 'brasao' ? 'O brasão da paróquia ainda não foi escolhido (Ajustes › Capa da live).' : 'O logo da Pascom ainda não foi escolhido (Ajustes › Capa da live).');
   const k = cmNova('imagem:' + p, { nome: t === 'brasao' ? 'Brasão da paróquia' : 'Logo da Pascom', l: .08, a: .08 * 16 / 9 });

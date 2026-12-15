@@ -73,10 +73,12 @@
       <button class="navb sel" data-tela="mesa">Ao vivo</button>
       <button class="navb" data-tela="rastreio">Câmera que segue</button>
       <button class="navb" data-tela="roteiro">Roteiro</button>
+      <button class="navb" data-tela="treino" title="Treinamento online pelo Google Meet: cenas de cada programa, eu no canto e o celular">🎓 Treinamento</button>
       <button class="navb" data-tela="cortes" title="Homilia em pé, transcrição e cortes para o Instagram">✂ Cortes</button>
       <button class="navb" data-tela="ajustes">Ajustes</button>
     </nav>
     <div class="espaco"></div>
+    <button id="btnJanelaSaida" class="peq" title="Abre o que está no ar numa janela sem os controles do Cast, para apresentar no Google Meet (Apresentar › Uma janela) ou mandar para outro monitor. Duplo clique ou F11: tela cheia; Esc sai.">🖥 Saída</button>
     <button id="btnGravarTopo" class="peq gravtopo" title="Grava o programa num arquivo deste computador; gravando, para a gravação">● Gravar</button>
     <button id="btnArTopo" class="peq artopo" data-espelho="btnAr">Iniciar transmissão</button>
     <button id="ytVivoTopo" class="peq vivotopo" data-espelho="ytVivoBtn" hidden>Entrar ao vivo no YouTube</button>
@@ -111,6 +113,7 @@
       </div>
 
       <div class="rot" style="margin-top:14px"><span>Cenas <button id="btnSobrepor" class="peq" title="Logo, selo AO VIVO… por cima de todas as cenas (menos as da capa)">🖼 Em todas as cenas</button>
+        <span id="sobChips" class="sob-chips" title="(0.1.33) Liga e desliga na hora as camadas de “em todas as cenas” (ex.: 👤 eu no canto, 📱 celular)"></span>
         <label class="dica" title="Junta as cenas de cada câmera, do telão, da capa, dos vídeos… Clique no nome do grupo para fechar ou abrir" style="cursor:pointer;margin-left:6px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap"><input type="checkbox" id="cenasAgrupar" style="margin:0;width:auto"> agrupar por câmera</label></span><span class="dica">clique = preview · duplo clique = direto no programa · arraste para mudar a ordem · teclas 1 a 9 = preview · ✎ = camadas</span></div>
       <div id="cenas" class="cenas"></div>
 
@@ -179,6 +182,9 @@
           <button class="peq" data-add="ndi">📷 Câmera ou telão</button>
           <button class="peq" data-add="imagem">🖼 Imagem…</button>
           <button class="peq" data-add="selo">● Selo AO VIVO</button>
+<button class="peq" data-add="estacao-tarja" title="Faixa embaixo com a estação atual da Via Sacra">✝ Tarja da Via Sacra</button>
+<button class="peq" data-add="estacao-imagem" title="A pintura da estação atual (do Banco de imagens, coleção Via Sacra)">✝ Imagem da estação</button>
+<button class="peq" data-add="banco" title="Uma imagem do Banco de imagens por cima da cena">📚 Do banco…</button>
           <button class="peq" data-add="brasao">Brasão da paróquia</button>
           <button class="peq" data-add="pascom">Logo da Pascom</button>
           <button class="peq" data-add="web" title="Uma página da internet por cima (letreiro, placar…)">🌐 Página</button>
@@ -271,6 +277,14 @@
         <div id="rvLista" class="rvlista"></div>
         <button id="rvProximo" class="prim" style="width:100%;margin-top:8px">Próximo momento</button>
         <div id="rvAviso" class="dica" style="min-height:18px;margin-top:6px"></div>
+      </div>
+      <div class="pn vs-pn" id="vsPn" hidden>
+        <div class="rot"><span>✝ Via Sacra</span><span class="dica" id="vsConta"></span></div>
+        <div id="vsAtual" class="vs-atual"></div>
+        <div class="linha" style="margin-top:8px"><button id="vsAnt" class="peq">◀</button><button id="vsProx" class="prim" style="flex:1">Próxima estação ▶</button><button id="vsEsc" class="peq" title="Tira a tarja e a pintura da tela">Esconder</button></div>
+        <div id="vsLista" class="vs-lista"></div>
+        <label class="dica" style="display:flex;align-items:center;gap:6px;margin-top:6px"><input type="checkbox" id="vsRess"> terminar com a Ressurreição (15ª)</label>
+        <div class="dica" style="margin-top:4px">A tarja e a pintura aparecem nas cenas com as camadas <b>✝ Tarja da Via Sacra</b> e <b>✝ Imagem da estação</b>. Stream Dock: teclas "Estação" na pasta Mais.</div>
       </div>
       <div class="pn somvivo">
         <span class="somnome"><b>Som</b> <span id="somNome" class="dica">—</span></span>
@@ -475,6 +489,49 @@
         </div>
       </div>
     </section>
+    <!-- ================= (0.1.33) 🎓 TREINAMENTO ONLINE ================= -->
+    <section data-tela="treino" hidden>
+      <div class="trn-grade">
+        <div class="pn">
+          <div class="rot"><span>No ar no treinamento</span><span class="dica" id="trnNoAr"></span></div>
+          <div id="trnCenas" class="trn-cenas"><div class="dica">Monte as cenas ao lado (passo 4).</div></div>
+          <div class="trn-liga">
+            <button id="trnEu" class="trn-tg" title="A sua câmera num canto, em todas as cenas do treinamento">👤 Eu no canto</button>
+            <button id="trnCel" class="trn-tg" title="O celular com a moldura à direita, em todas as cenas do treinamento">📱 Celular</button>
+            <button id="trnFundo" class="trn-tg" title="Recorta você da câmera e põe o fundo escolhido no passo 3 (só no 👤 do canto)">🌄 Fundo</button>
+            <button id="trnSeguir" class="trn-tg" title="A câmera do 👤 (Pixy ou câmera de rede) acha o maior rosto e segue você">🎯 Seguir</button>
+            <button id="trnLogo" class="trn-tg" title="Brasão e logo da Pascom (os da capa) no alto à esquerda, em todas as cenas do treinamento">🏛 Logo</button>
+            <button id="trnSelo" class="trn-tg" title="Selo do MiguelAngelus Cast no alto à direita, em todas as cenas do treinamento">🏷 Selo do Cast</button>
+            <button id="trnSaida" class="trn-tg" title="Abre o que está no ar numa janela limpa. No Meet: Apresentar › Uma janela › MiguelAngelus Cast — Saída">🖥 Janela de saída</button>
+          </div>
+          <div class="dica" style="margin-top:8px">Clique numa cena para pôr no ar (corte seco). No Google Meet, compartilhe a janela <b>MiguelAngelus Cast — Saída</b>. Para ajustar o tamanho ou o lugar do 👤 e do 📱, abra as camadas da cena no Ao vivo (grupo 🎓 Treinamento).</div>
+        </div>
+        <div class="pn">
+          <div class="rot"><span>Preparar</span><button id="trnAtualizar" class="peq" title="Ver de novo as janelas e câmeras">↻</button></div>
+          <label class="c2"><b>1.</b> Minha câmera (👤 eu)
+            <select id="trnCamEu"><option value="">procurando…</option></select></label>
+          <label class="c2" style="margin-top:8px"><b>2.</b> Tela do celular (📱)
+            <select id="trnCamCel">
+              <option value="janela:msedge|MiguelAngelus">MiguelAngelus no PC, do tamanho de um iPhone (abrir abaixo)</option>
+            </select></label>
+          <button id="trnAbrirCel" class="peq" style="margin-top:6px">📱 Abrir a página do celular do MiguelAngelus</button>
+          <div class="dica">O MiguelAngelus precisa estar com o 📱 Celular ligado. Na primeira vez, digite na janela o código que ele mostra.</div>
+          <label class="c2" style="margin-top:10px"><b>3.</b> Fundo atrás de mim (🌄)
+            <span class="linha"><select id="trnFundoEsc" style="flex:1">
+              <option value="desfoque">Minha sala, desfocada</option>
+              <option value="cor:#5a1520">Vinho</option>
+              <option value="cor:#14213d">Azul-noite</option>
+              <option value="cor:#1b1b20">Cinza-escuro</option>
+              <option value="imagem">Uma imagem…</option>
+            </select></span></label>
+          <div class="dica" id="trnFundoImg"></div>
+          <div class="c2" style="margin-top:10px"><b>4.</b> Cenas (uma para cada programa aberto)</div>
+          <div id="trnJanelas" class="trn-janelas"></div>
+          <button id="trnMontar" class="prim" style="margin-top:8px;width:100%">🎓 Montar as cenas do treinamento</button>
+          <div class="dica" id="trnMsg"></div>
+        </div>
+      </div>
+    </section>
     <section data-tela="cortes" hidden>
       <div class="ctgrade">
         <div class="pn ct-lado">
@@ -559,7 +616,16 @@
           </details>
         </div>
         <!-- (0.1.27, backlog 21.1) 🗑 apagar: no computador vai para a Lixeira do Windows; na nuvem, para a lixeira do Drive (30 dias) -->
-        <dialog id="dlgApagar" class="ct-apagar">
+        <dialog id="dlgBanco" class="sobre banco">
+<div class="rot"><span>📚 Banco de imagens</span><button class="peq" id="bcFechar">✕</button></div>
+<p class="dica" id="bcDica"></p>
+<div class="linha" style="align-items:center"><span class="dica" id="bcEstado" style="flex:1"></span><button class="peq" id="bcSinc">☁ Sincronizar</button></div>
+<div id="bcColecoes"></div>
+<div class="linha" style="margin-top:10px"><input id="bcColNome" list="bcColLista" placeholder="Coleção (ex.: Natal, Via Sacra)" style="flex:1"><datalist id="bcColLista"></datalist><button class="peq" id="bcImportar">+ Adicionar imagens…</button></div>
+<div class="dica" style="margin-top:4px">Via Sacra: comece o nome do arquivo pelo número da estação (01, 02… 14; 15 = Ressurreição).</div>
+<div class="dica" id="bcMsg" style="min-height:18px;margin-top:6px"></div>
+</dialog>
+<dialog id="dlgApagar" class="ct-apagar">
           <h3 style="margin:0 0 8px">🗑 Apagar</h3>
           <div id="apLista" class="dica" style="max-height:180px;overflow:auto;margin-bottom:8px"></div>
           <label class="ap-op"><input type="checkbox" id="apPc"> <span id="apPcTxt"></span></label>
@@ -743,7 +809,7 @@
             <label class="c2">Próxima Missa, no Encerramento (opcional)<input id="cpProxima" placeholder="Domingo, 7 de dezembro · 07h00"></label>
             <div class="rot" style="margin-top:12px"><span>Imagem</span></div>
             <div class="linha" id="cpImagens"><button data-img="folheto">Ilustração da semana</button><button data-img="foto">Foto da paróquia</button><button data-img="simbolo">Símbolo</button></div>
-            <div class="linha" style="margin-top:6px"><button class="peq" id="cpEscolherImg">Escolher arquivo…</button><span class="dica" id="cpImgNome"></span></div>
+            <div class="linha" style="margin-top:6px"><button class="peq" id="cpBanco" title="Imagens prontas (Natal, Via Sacra…), iguais em todos os computadores da paróquia">📚 Banco de imagens…</button><button class="peq" id="cpEscolherImg">Escolher arquivo…</button><span class="dica" id="cpImgNome"></span></div>
             <div class="dica" id="cpImgInfo" style="margin-top:4px"></div>
             <div class="rot" style="margin-top:12px"><span>Marcas</span></div>
             <div class="cpmarca"><button data-marca="marca1"></button><span class="dica"></span><button class="peq" data-escolher="marca1">Escolher…</button></div>
@@ -1106,6 +1172,8 @@
   <script src="somcena.js"></script>
   <script src="camcena.js"></script>
   <script src="cortes.js"></script>
+  <script src="treino.js"></script>
 <script src="cowabunga.js"></script>
+<script src="viasacra.js"></script>
 </body>
 </html>

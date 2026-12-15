@@ -24,7 +24,7 @@ namespace MiguelAngelusCast.Motor
     {
         public const int PortaPadrao = 8941;
         // os comandos que o celular pode mandar (o resto dos botões do Cast fica só no computador, por enquanto)
-        static readonly HashSet<string> permitidos = new HashSet<string> { "proximo", "anterior", "transicao" };
+        static readonly HashSet<string> permitidos = new HashSet<string> { "proximo", "anterior", "transicao", "estacao", "direto", "treino" };
         static readonly string arquivo = Path.Combine(Program.PastaDados, "celular.json");
 
         public sealed class Aparelho { public string Token { get; set; } = ""; public string Nome { get; set; } = "Celular"; public long Desde { get; set; } public long Visto { get; set; } }
@@ -199,12 +199,39 @@ namespace MiguelAngelusCast.Motor
                         return;
                     }
                     if (caminho == "/api/som" && metodo == "GET") { MandarSom(cli, s, ap.Nome); return; }
+                    // (0.1.33) 🕹 joystick virtual: câmeras com motor e o movimento contínuo (o celular repete a cada ~200 ms; parou de chegar = para)
+                    if (caminho == "/api/cameras" && metodo == "GET")
+                    {
+                        var cams = Cameras.Lista.Where(c => c.Usb || !string.IsNullOrWhiteSpace(c.Ip)).Select(c => new { id = c.Id, nome = c.Nome }).ToList();
+                        Json(s, 200, new { ok = true, cams });
+                        return;
+                    }
+                    if (caminho == "/api/ptz" && metodo == "POST")
+                    {
+                        string id = ""; double x = 0, y = 0, z = 0;
+                        try
+                        {
+                            using var d = JsonDocument.Parse(corpo); var r = d.RootElement; id = Str(r, "cam");
+                            if (r.TryGetProperty("x", out var vx) && vx.ValueKind == JsonValueKind.Number) x = Math.Clamp(vx.GetDouble(), -1, 1);
+                            if (r.TryGetProperty("y", out var vy) && vy.ValueKind == JsonValueKind.Number) y = Math.Clamp(vy.GetDouble(), -1, 1);
+                            if (r.TryGetProperty("z", out var vz) && vz.ValueKind == JsonValueKind.Number) z = Math.Clamp(vz.GetDouble(), -1, 1);
+                        }
+                        catch { }
+                        var cam = Cameras.Achar(id);
+                        if (cam == null) { Json(s, 404, new { ok = false, msg = "câmera não encontrada" }); return; }
+                        var erro = await Mover(cam, x, y, z);
+                        Json(s, 200, new { ok = erro == null, msg = erro ?? "" });
+                        return;
+                    }
                     if (caminho == "/api/cmd" && metodo == "POST")
                     {
                         string cmd = "";
-                        try { using var d = JsonDocument.Parse(corpo); cmd = Str(d.RootElement, "cmd").Trim().ToLowerInvariant(); } catch { }
+                        string cena = "", qual = "";
+                        try { using var d = JsonDocument.Parse(corpo); cmd = Str(d.RootElement, "cmd").Trim().ToLowerInvariant(); cena = Str(d.RootElement, "cena"); qual = Str(d.RootElement, "qual"); } catch { }
                         if (!permitidos.Contains(cmd)) { Json(s, 400, new { ok = false, msg = "comando não existe" }); return; }
                         var q2 = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["origem"] = "celular", ["aparelho"] = ap.Nome };
+                        if (cmd == "direto") { if (string.IsNullOrEmpty(cena)) { Json(s, 400, new { ok = false, msg = "qual cena?" }); return; } q2["cena"] = cena; }   // (0.1.33) tocar numa cena do treinamento
+                        if (cmd == "treino") q2["qual"] = qual;
                         var resp = await NaTela(() => Executar?.Invoke(cmd, q2) ?? "!Cast ainda abrindo") as string;
                         bool ok = resp != null && !resp.StartsWith("!");
                         Json(s, 200, new { ok, msg = (resp ?? "o Cast não respondeu").TrimStart('!') });
@@ -215,6 +242,34 @@ namespace MiguelAngelusCast.Motor
                 catch (IOException) { }
                 catch (SocketException) { }
                 catch (Exception e) { Registro.Erro("celular", e); }
+            }
+        }
+
+        // ---------- (0.1.33) 🕹 joystick virtual ----------
+        // x/y de -1 a 1 (direita/baixo positivos), z: +1 aproxima, -1 afasta. Comandos VISCA, os mesmos do joystick de verdade
+        // (ViscaRede.Enviar respeita o "inverter" de cada câmera). Se o celular parar de mandar por 0,8 s (soltou, Wi-Fi caiu), para.
+        static readonly Dictionary<string, (CameraCfg cam, DateTime visto, bool zoom)> andando = new Dictionary<string, (CameraCfg, DateTime, bool)>();
+        static Timer vigiaPtz;
+        static async Task<string> Mover(CameraCfg c, double x, double y, double z)
+        {
+            bool pt = Math.Abs(x) > 0.08 || Math.Abs(y) > 0.08, zm = Math.Abs(z) > 0.08;
+            int vp = Math.Clamp((int)Math.Round(1 + Math.Abs(x) * Math.Abs(x) * 23), 1, 0x18), vt = Math.Clamp((int)Math.Round(1 + Math.Abs(y) * Math.Abs(y) * 19), 1, 0x14);
+            byte dx = (byte)(Math.Abs(x) <= 0.08 ? 3 : x < 0 ? 1 : 2), dy = (byte)(Math.Abs(y) <= 0.08 ? 3 : y < 0 ? 1 : 2);
+            bool estava; lock (andando) { estava = andando.TryGetValue(c.Id, out var a) && a.zoom; if (pt || zm) andando[c.Id] = (c, DateTime.UtcNow, zm); else andando.Remove(c.Id); }
+            vigiaPtz ??= new Timer(_ => Vigiar(), null, 300, 300);
+            var e = await ViscaRede.Enviar(c, new byte[] { 0x81, 0x01, 0x06, 0x01, (byte)vp, (byte)vt, dx, dy, 0xFF });
+            if (zm) { int p = Math.Clamp((int)Math.Round(Math.Abs(z) * 7), 0, 7); e ??= await ViscaRede.Enviar(c, new byte[] { 0x81, 0x01, 0x04, 0x07, (byte)((z > 0 ? 0x20 : 0x30) | p), 0xFF }); }
+            else if (estava) await ViscaRede.Enviar(c, new byte[] { 0x81, 0x01, 0x04, 0x07, 0x00, 0xFF });
+            return e;
+        }
+        static void Vigiar()
+        {
+            List<(CameraCfg cam, DateTime visto, bool zoom)> parar;
+            lock (andando) { parar = andando.Values.Where(a => (DateTime.UtcNow - a.visto).TotalMilliseconds > 800).ToList(); foreach (var a in parar) andando.Remove(a.cam.Id); }
+            foreach (var a in parar)
+            {
+                _ = ViscaRede.Enviar(a.cam, new byte[] { 0x81, 0x01, 0x06, 0x01, 1, 1, 3, 3, 0xFF });
+                if (a.zoom) _ = ViscaRede.Enviar(a.cam, new byte[] { 0x81, 0x01, 0x04, 0x07, 0x00, 0xFF });
             }
         }
 

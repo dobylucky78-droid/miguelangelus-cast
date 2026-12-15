@@ -169,6 +169,7 @@ namespace MiguelAngelusCast
             }
         }
 
+        bool vsLigado;   // (0.1.33) já avisa a tela quando a estação da Via Sacra muda
         void Na(Action a)
         {
             if (IsDisposed || !IsHandleCreated) return;
@@ -426,6 +427,18 @@ namespace MiguelAngelusCast
                         if (Liga("direto")) { mesa.Direto(id); r = "No ar: " + nome; } else { mesa.PorNoPreview(id); r = "Preview: " + nome; }
                         break;
                     }
+                case "treino":
+                    {
+                        // (0.1.33) 🎓 do celular: liga/desliga o 👤, 📱, 🏛, 🏷, 🌄 e 🎯 do treinamento
+                        var qual = (P("qual") ?? "").ToLowerInvariant();
+                        if (!TrnCenas().Any()) { r = "!monte as cenas do treinamento no Cast primeiro"; break; }
+                        bool ligar = !TrnLigada(qual);
+                        if (qual == "seguir") { r = TreinoSeguir(ligar, null); break; }
+                        if (qual != "eu" && qual != "cel" && qual != "logo" && qual != "selo" && qual != "fundo") { r = "!não existe"; break; }
+                        mesa.TreinoLigar(qual, ligar, qual == "fundo" ? trnUltimoFundo : null);
+                        r = (ligar ? "Ligado: " : "Desligado: ") + qual switch { "eu" => "👤 Eu", "cel" => "📱 Celular", "logo" => "🏛 Logo", "selo" => "🏷 Selo", _ => "🌄 Fundo" };
+                        break;
+                    }
                 case "proximo": roteiro.Proximo(); r = "Roteiro: próximo momento"; break;
                 case "anterior": roteiro.Anterior(); r = "Roteiro: momento anterior"; break;
                 case "mudo":
@@ -468,6 +481,13 @@ namespace MiguelAngelusCast
                         ViscaRede.Enviar(cam, new byte[] { 0x81, 0x01, 0x04, 0x3F, 0x02, (byte)pos.N, 0xFF })
                             .ContinueWith(t => { if (t.Result != null) Na(() => Enviar(new { tipo = "camMsg", texto = cam.Nome + ": " + t.Result })); });
                         r = cam.Nome + " → " + pos.Nome; break;
+                    }
+                case "estacao":   // (0.1.33) Via Sacra: ir=proxima | anterior | esconder | 1…15
+                    {
+                        var ir = (P("ir") ?? "proxima").ToLowerInvariant();
+                        if (ir == "proxima") ViaSacra.Proxima(); else if (ir == "anterior") ViaSacra.Anterior(); else if (ir == "esconder") ViaSacra.Esconder();
+                        else if (int.TryParse(ir, out var ni)) ViaSacra.Ir(ni); else { r = "!ir: proxima, anterior, esconder ou o número"; break; }
+                        r = ViaSacra.Atual == 0 ? "Via Sacra: tarja escondida" : "Via Sacra: " + ViaSacra.Rotulo(ViaSacra.Atual) + " · " + ViaSacra.Titulo(ViaSacra.Atual); break;
                     }
                 case "teste": r = "Botão funcionando ✓"; break;
                 case "abrir": r = Abrir((P("programa") ?? "cast").ToLowerInvariant()); break;   // tecla com o ícone do programa
@@ -526,6 +546,10 @@ namespace MiguelAngelusCast
             T("13 Gravar", "GRAVAR\n(2× para)", "gravar", null, Vm);
             T("14 PARAR câmera que segue", "PARAR\ncâmera", "parar", null, Vm);
             T("15 Transmitir (2x)", "AO VIVO\n(aperte 2×)", "transmitir", null, Vm);
+            // (0.1.33) Via Sacra (vão para "Mais")
+            T("Via Sacra - estação anterior", "◀ Estação", "estacao", "ir=anterior", Vm);
+            T("Via Sacra - próxima estação", "Estação ▶", "estacao", "ir=proxima", Vm);
+            T("Via Sacra - esconder a tarja", "Esconder\ntarja", "estacao", "ir=esconder", Cz);
             // Mais: todas as cenas no Preview e direto no ar, e as posições das câmeras PTZ
             var todas = mesa.Cfg.Cenas.ToList();
             string Limpo(string s) => string.Concat(s.Split(Path.GetInvalidFileNameChars())).Trim();
@@ -546,6 +570,42 @@ namespace MiguelAngelusCast
             return l;
         }
 
+        // (0.1.33) 🎓 treinamento: o que está ligado (tela e celular) e o 🎯 seguir
+        string trnUltimoFundo = "desfoque";
+        System.Collections.Generic.IEnumerable<CenaCfg> TrnCenas() => mesa.Cfg.Cenas.ToList().Where(c => c.Id.StartsWith("trn-"));
+        bool TrnLigada(string qual)
+        {
+            if (qual == "fundo") return TrnCenas().Any(c => (c.Fonte ?? "").StartsWith("recorte:") || c.Camadas.Any(k => k.Id == "trn-eu" && (k.Fonte ?? "").StartsWith("recorte:")));
+            if (qual == "seguir") return rastreio != null && rastreio.Real;
+            var id = "trn-" + qual;
+            return TrnCenas().Any(c => (qual != "cel" || (c.Fonte ?? "").StartsWith("janela:")) && c.Camadas.Any(k => k.Id == id && k.Ligada));
+        }
+        string TrnCamEu()
+        {
+            var k = TrnCenas().SelectMany(c => c.Camadas).FirstOrDefault(x => x.Id == "trn-eu");
+            var f = k?.Fonte ?? TrnCenas().FirstOrDefault(c => c.Id == "trn-so-eu")?.Fonte ?? "";
+            return f.StartsWith("recorte:") && f.Contains('|') ? f.Substring(f.IndexOf('|') + 1) : f;
+        }
+        string TreinoSeguir(bool ligar, string spec)
+        {
+            // 🎯 a câmera do 👤 acha o maior rosto e segue (Pixy pela USB; câmera de rede por VISCA)
+            string texto;
+            if (ligar)
+            {
+                spec = string.IsNullOrEmpty(spec) ? TrnCamEu() : spec;
+                var c = Cameras.PorSpec(spec) ?? (spec.StartsWith("webcam:") ? Cameras.Lista.FirstOrDefault(x => x.Fonte == spec) : null);
+                if (c == null) texto = "Esta câmera não está em Ajustes › Câmeras (com o motor): cadastre-a lá para ela poder seguir.";
+                else { var e = PrepararRastreio(c); if (e == null) { rastreio.AcharMaior(); texto = "🎯 A " + c.Nome + " está seguindo o maior rosto."; } else texto = e; }
+            }
+            else
+            {
+                if (rastreio != null) { rastreio.SoltarAlvo(); if (rastreio.Real) rastreio.LigarReal(false); }
+                texto = "A câmera parou de seguir.";
+            }
+            Enviar(new { tipo = "treinoSeguir", ligado = texto.StartsWith("🎯"), texto });
+            return texto.StartsWith("🎯") || !ligar ? texto : "!" + texto;
+        }
+
         object EstadoBotoes()
         {
             var cs = mesa.Cfg.Cenas.ToList();
@@ -558,6 +618,7 @@ namespace MiguelAngelusCast
                 aoVivo = saida.AoVivo, gravando = saida.Gravando, mudo = som.Mudo,
                 tempoAr = saida.TempoAr, tempoGrav = saida.TempoGrav,
                 seguindo = rastreio != null,
+                treino = new { eu = TrnLigada("eu"), cel = TrnLigada("cel"), logo = TrnLigada("logo"), selo = TrnLigada("selo"), fundo = TrnLigada("fundo"), seguir = TrnLigada("seguir") },
                 armado = btArmado != null && DateTime.Now < btArmadoAte ? btArmado : "",
                 momento = new { agora = Mom(ag), anterior = Mom(ag - 1), proximo = Mom(ag + 1), n = ag + 1, total = ml.Count },
                 cenas = cs.Select((c, i) => new { n = i + 1, id = c.Id, nome = c.Nome, fonte = c.Fonte, programa = c.Id == mesa.Cfg.Programa, preview = c.Id == mesa.Cfg.Preview }).ToList(),
@@ -642,7 +703,14 @@ namespace MiguelAngelusCast
         // roteiro: o rastreio nesta câmera, com o movimento ligado (devolve o erro, se houver)
         string PrepararRastreio(CameraCfg c)
         {
-            if (c.Usb) return "a câmera que segue ainda não funciona com câmera USB (\"" + c.Nome + "\"): use posições prontas";
+            if (c.Usb)
+            {
+                // (0.1.33) Pixy: imagem da cena + motor pela USB
+                var ru = AbrirRastreio(); if (ru == null) return "o rastreio não abriu";
+                if (!ru.Usb || ru.FonteConectada != c.Fonte) { if (ru.Real) ru.LigarReal(false); var eu = ru.ConectarUsb(c); if (eu != null) return eu; }
+                if (!ru.Real) { var e2 = ru.LigarReal(true); if (e2 != null) return e2; }
+                return null;
+            }
             if (string.IsNullOrEmpty(c.Fonte) || string.IsNullOrWhiteSpace(c.Ip)) return "a câmera \"" + c.Nome + "\" precisa da imagem (NDI) e do IP em Ajustes › Câmeras";
             var r = AbrirRastreio(); if (r == null) return "o rastreio não abriu";
             if (r.FonteConectada != c.Fonte || r.Cfg.Ip != c.Ip || r.Cfg.Porta != c.Porta)
@@ -1111,7 +1179,63 @@ namespace MiguelAngelusCast
                     Enviar(new { tipo = "versao", versao = Program.Versao });
                     mesa.PedirEstado();
                     Enviar(saida.Estado()); EnviarSaidaCfg(); EnviarSomCfg(true);
+                    // (0.1.33) MAT-0054: Via Sacra e banco de imagens (o banco sincroniza com a nuvem da paróquia ao abrir)
+                    if (!vsLigado) { vsLigado = true; ViaSacra.Mudou += () => Na(() => Enviar(ViaSacra.Info())); }
+                    Enviar(ViaSacra.Info()); Enviar(Banco.Info());
+                    if (Nuvem.Conectado) Nuvem.BancoNuvem.Sincronizar(_ => Na(() => Enviar(Banco.Info())));
                     break;
+                // ---------- (0.1.33) Via Sacra ----------
+                case "viaSacra":
+                    switch (Txt("acao"))
+                    {
+                        case "proxima": ViaSacra.Proxima(); break;
+                        case "anterior": ViaSacra.Anterior(); break;
+                        case "esconder": ViaSacra.Esconder(); break;
+                        case "ir": if (m.TryGetProperty("n", out var vn) && vn.ValueKind == JsonValueKind.Number) ViaSacra.Ir(vn.GetInt32()); break;
+                        case "ressurreicao": ViaSacra.DefinirRessurreicao(Sim("sim")); break;
+                    }
+                    Enviar(ViaSacra.Info()); break;
+                // ---------- (0.1.33) banco de imagens ----------
+                case "bancoPedir": Enviar(Banco.Info()); break;
+                case "bancoSinc":
+                    Nuvem.BancoNuvem.Sincronizar(_ => Na(() => Enviar(Banco.Info())));
+                    Enviar(Banco.Info(Nuvem.Conectado ? null : "Conecte a nuvem em Ajustes › Nuvem para levar o banco aos outros computadores.")); break;
+                case "bancoImportar":
+                    {
+                        var col = Banco.Limpo(Txt("colecao"));
+                        if (col == "") { Enviar(Banco.Info("Escreva o nome da coleção (ex.: Natal, Via Sacra).")); break; }
+                        using var dlg = new OpenFileDialog { Title = "Imagens para a coleção " + col + " (para a Via Sacra, comece o nome pelo número da estação: 01, 02…)", Filter = "Imagens|*.png;*.jpg;*.jpeg;*.bmp", Multiselect = true };
+                        if (dlg.ShowDialog(this) != DialogResult.OK) break;
+                        string msg;
+                        try { msg = Banco.Importar(col, dlg.FileNames) + " imagem(ns) em " + col + "."; } catch (Exception e) { msg = "Não copiou: " + e.Message; }
+                        Enviar(Banco.Info(msg)); Enviar(ViaSacra.Info());
+                        if (Nuvem.Conectado) Nuvem.BancoNuvem.Sincronizar(_ => Na(() => Enviar(Banco.Info())));
+                        break;
+                    }
+                case "bancoApagar":
+                    {
+                        var p = Txt("caminho") ?? "";
+                        if (!p.StartsWith(Banco.Pasta + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !File.Exists(p)) break;
+                        string msg = null;
+                        try { Banco.Apagar(p); msg = Path.GetFileNameWithoutExtension(p) + " foi para a Lixeira."; } catch (Exception e) { msg = "Não apagou: " + e.Message; }
+                        Enviar(Banco.Info(msg)); Enviar(ViaSacra.Info());
+                        if (Nuvem.Conectado) Nuvem.BancoNuvem.Sincronizar(_ => Na(() => Enviar(Banco.Info())));
+                        break;
+                    }
+                case "bancoUsar":
+                    {
+                        var p = Txt("caminho") ?? ""; var onde = Txt("onde") ?? "capa";
+                        if (!p.StartsWith(Banco.Pasta + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !File.Exists(p)) break;
+                        try
+                        {
+                            if (onde == "camada") { Enviar(new { tipo = "camadaImagem", caminho = Capa.GuardarImagem(p, "camada-" + Path.GetFileNameWithoutExtension(p)), nome = Path.GetFileNameWithoutExtension(p) }); break; }
+                            var c = JsonSerializer.Deserialize<CapaCfg>(JsonSerializer.Serialize(Capa.Cfg));
+                            c.Foto = Capa.GuardarImagem(p, "foto"); c.Imagem = "foto";
+                            Capa.Trocar(c, true); EnviarCapa(Txt("modo") ?? "capa", "Na capa: " + Path.GetFileNameWithoutExtension(p));
+                        }
+                        catch (Exception e) { EnviarCapa(Txt("modo") ?? "capa", "Não usei a imagem: " + e.Message); }
+                        break;
+                    }
                 case "pedirSom": EnviarSomCfg(true); break;
                 // (0.1.21) zoom do programa inteiro (Ctrl + rodinha / Ctrl +/−/0 / Aparência), de 50 % a 200 %
                 case "zoom":
@@ -1588,7 +1712,16 @@ namespace MiguelAngelusCast
                     }
                 case "rtUsarCamera":
                     {
-                        var c = Cameras.Achar(Txt("id")); if (c != null && c.Usb) { MessageBox.Show(this, "A câmera que segue ainda não funciona com câmera USB. Use as posições prontas e o joystick.", "Rastreio", MessageBoxButtons.OK, MessageBoxIcon.Information); break; }
+                        var c = Cameras.Achar(Txt("id"));
+                        if (c != null && c.Usb)
+                        {
+                            // (0.1.33) câmera USB (Pixy): a imagem vem da cena e o movimento pela USB
+                            var ru = AbrirRastreio(); if (ru == null) break;
+                            if (ru.Real) ru.LigarReal(false);
+                            var eu = ru.ConectarUsb(c);
+                            if (eu != null) MessageBox.Show(this, eu, "Rastreio", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                            EnviarRastreio(true); break;
+                        }
                         var r = AbrirRastreio(); if (c == null || r == null) break;
                         if (c.Protocolo != "tcp" && !string.IsNullOrWhiteSpace(c.Ip))
                             MessageBox.Show(this, "O rastreio move a câmera por VISCA TCP (como a F2.DP, porta 5678). Esta câmera está como \"" + c.Protocolo + "\": confira a conexão em Ajustes › Câmeras.", "Rastreio", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -1720,6 +1853,39 @@ namespace MiguelAngelusCast
                 case "snapEsquecer": snapMesa?.Esquecer(Txt("chave")); EnviarSomCfg(false); break;
                 case "auxLiveTravar": if (auxLive != null) { auxLive.Travado = Sim("ligado"); Registro.Info(auxLive.Travado ? "aux da live: travada pelo operador" : "aux da live: destravada"); } break;
                 case "mudo": som.Mudo = Sim("ligado"); Registro.Info(som.Mudo ? "som mudo" : "som de volta"); break;
+                // (0.1.33) 🎓 Treinamento online: montar as cenas, ligar/desligar 👤 eu e 📱 celular, abrir a página do celular
+                case "treinoMontar":
+                    {
+                        var opc = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                        var ls = m.TryGetProperty("cenas", out var cj) && cj.ValueKind == JsonValueKind.Array ? JsonSerializer.Deserialize<System.Collections.Generic.List<CenaTreino>>(cj.GetRawText(), opc) : new System.Collections.Generic.List<CenaTreino>();
+                        string selo = null, logo = null;
+                        try { selo = TreinoArte.Selo(); } catch (Exception ex) { Registro.Erro("selo do treinamento", ex); }
+                        try { logo = TreinoArte.Logo(Capa.Cfg.UsarMarca1 ? Capa.Cfg.Marca1 : null, Capa.Cfg.UsarMarca2 ? Capa.Cfg.Marca2 : null); } catch (Exception ex) { Registro.Erro("logo do treinamento", ex); }
+                        mesa.TreinoMontar(ls, Txt("eu"), Txt("cel"), logo, selo);
+                        if (logo == null) Enviar(new { tipo = "treinoMsg", texto = "Cenas montadas. Para o 🏛 Logo, escolha o brasão e o logo em Ajustes › Capa e monte de novo." });
+                        break;
+                    }
+                case "treinoSeguir": TreinoSeguir(Sim("ligar"), Txt("cam")); break;
+                case "treinoLigar":
+                    if (Txt("qual") == "fundo" && Sim("ligada") && !string.IsNullOrWhiteSpace(Txt("fundo"))) trnUltimoFundo = Txt("fundo");
+                    mesa.TreinoLigar(Txt("qual"), Sim("ligada"), Txt("fundo")); break;
+                case "treinoCelular":
+                    {
+                        // a página do celular do MiguelAngelus (porta 8930) numa janela do tamanho de um iPhone 15 Pro (393 de largura; a
+                        // altura sobra o bastante para o recorte da moldura tirar a barra de título); o Edge continua desenhando atrás de
+                        // outras janelas (sem isso a captura fica cinza),
+                        // com perfil próprio do Edge (o pareamento fica guardado nele)
+                        var edge = new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) }
+                            .Select(p => Path.Combine(p, "Microsoft", "Edge", "Application", "msedge.exe")).FirstOrDefault(File.Exists);
+                        if (edge == null) { Enviar(new { tipo = "treinoMsg", texto = "Não achei o Microsoft Edge neste computador." }); break; }
+                        var perfil = Path.Combine(Program.PastaDados, "treino-celular");
+                        var url = string.IsNullOrWhiteSpace(Txt("url")) ? "http://localhost:8930/" : Txt("url");
+                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(edge,
+                            $"--app={url} --user-data-dir=\"{perfil}\" --no-first-run --window-size=409,917 --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding") { UseShellExecute = false });
+                        Enviar(new { tipo = "treinoMsg", texto = "Abri a página do celular. Na primeira vez, digite nela o código que aparece no MiguelAngelus (📱 Celular)." });
+                        break;
+                    }
+                case "janelaSaida": JanelaSaida.Alternar(mesa, this); break;   // (0.1.33) 🖥 a saída numa janela, para o Meet
                 case "gravar": Aviso(saida.Gravar(Sim("ligar"))); break;
                 case "transmitir": Aviso(saida.Transmitir(Sim("ligar"))); break;
                 case "salvarDestino":

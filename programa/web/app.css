@@ -516,3 +516,36 @@ header{position:sticky;top:0;z-index:60}
 #ytVivoTopo.on{background:var(--vivox);color:var(--vivo)}
 #foneTopo{min-height:30px;padding:2px 12px;border-radius:20px;font-size:12px}
 #foneTopo.on{background:var(--acx);border-color:var(--ac);color:var(--ac);font-weight:600}
+/* (0.1.33) Via Sacra e banco de imagens */
+.vs-atual{font-size:15px;line-height:1.35;min-height:40px}
+.vs-lista{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
+.vs-lista button{min-width:38px}
+.vs-lista button s{text-decoration:none;color:var(--su);margin-left:2px}
+dialog.banco{width:min(980px,94vw)}
+.bc-col{margin-top:12px}
+.bc-grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;margin-top:6px}
+.bc-img{position:relative;margin:0;cursor:pointer;border:1px solid var(--bd);border-radius:10px;overflow:hidden;background:var(--fd,#0002)}
+.bc-img:hover{border-color:var(--ac)}
+.bc-img img{display:block;width:100%;aspect-ratio:3/4;object-fit:cover}
+.bc-img figcaption{font-size:11px;padding:3px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bc-img .x{position:absolute;top:4px;right:4px;padding:0 6px;opacity:0}
+.bc-img:hover .x{opacity:1}
+/* (0.1.33) atalhos das camadas de todas as cenas */
+.sob-chips{display:inline-flex;flex-wrap:wrap;gap:4px;margin-left:6px;vertical-align:middle}
+.sob-chip{min-height:26px;padding:1px 9px;font-size:12px;opacity:.75}
+.sob-chip.on{opacity:1;border-color:var(--ac);color:var(--ac)}
+
+/* (0.1.33) 🎓 Treinamento online */
+.trn-grade{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(320px,1fr);gap:14px;padding:14px;align-items:start}
+@media (max-width:900px){.trn-grade{grid-template-columns:1fr}}
+.trn-cenas{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px}
+.trn-cena{min-height:74px;display:flex;flex-direction:column;justify-content:center;gap:3px;font-size:16px;text-align:center;border:2px solid var(--bd);background:var(--pn2)}
+.trn-cena.pg{border-color:var(--vivo);background:var(--vivox);color:var(--tx)}
+.trn-cena .dica{font-size:11px}
+.trn-liga{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.trn-tg{flex:1 1 150px;min-height:48px;font-size:16px;opacity:.8}
+.trn-tg.on{opacity:1;border-color:var(--ac);color:var(--ac);background:var(--acx)}
+.trn-janelas{display:flex;flex-direction:column;gap:4px;margin-top:4px;max-height:320px;overflow:auto}
+.trn-j{display:flex;align-items:center;gap:6px;font-size:13px}
+.trn-j .trn-nome{width:130px;padding:2px 6px}
+.trn-j .dica{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

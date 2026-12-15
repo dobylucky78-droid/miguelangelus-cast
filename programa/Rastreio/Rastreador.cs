@@ -35,7 +35,9 @@ namespace MiguelAngelusCast.Rastreio
 
         readonly Telemetria tel = new Telemetria();
         readonly Visca visca;
-        Receptor receptor; Rostos rostos; Thread proc; volatile bool rodando = true;
+        IReceptor receptor; Rostos rostos;
+        Thread proc; volatile bool rodando = true;
+        Motor.CameraCfg usbCam;                       // (0.1.33) câmera USB (Pixy): imagem da cena e motor pela USB
         readonly Timer vigia, rotina;
         public string ErroModelos { get; private set; }
         public string ErroNdi { get; private set; }
@@ -120,12 +122,25 @@ namespace MiguelAngelusCast.Rastreio
             int i; lock (travaImg) i = fontes.FindIndex(f => f.Key == nome);
             if (i < 0) return "Câmera NDI não encontrada: " + nome;
             var r = receptor; receptor = null; r?.Dispose();
-            receptor = new Receptor(fontes[i].Value, leve);
+            receptor = new Receptor(fontes[i].Value, leve); usbCam = null;
             conectouEm = DateTime.Now; trocouParaCompleto = !leve; vx = float.NaN; largura = 0;
             FonteConectada = nome; Cfg.Fonte = nome; Cfg.Leve = leve; SalvarCfg();
             tel.Evento($"Vídeo conectado: \"{nome}\" ({(leve ? "leve" : "completo")})");
             return null;
         }
+
+        // (0.1.33) câmera USB com motor (EMEET PIXY): a imagem é a mesma que a cena recebe (a câmera precisa estar numa cena)
+        public string ConectarUsb(Motor.CameraCfg c)
+        {
+            if (c == null || !c.Usb) return "câmera USB não encontrada";
+            var r = receptor; receptor = null; r?.Dispose();
+            usbCam = c; receptor = new ReceptorWebcam(c.Dispositivo);
+            conectouEm = DateTime.Now; trocouParaCompleto = true; vx = float.NaN; largura = 0;
+            FonteConectada = c.Fonte; Cfg.Fonte = ""; SalvarCfg();
+            tel.Evento($"Vídeo conectado: câmera USB \"{c.Nome}\"");
+            return Motor.FonteWebcam.Viva(c.Dispositivo) == null ? "Ponha a câmera \"" + c.Nome + "\" numa cena (ou no 👤 do treinamento): o rastreio usa a imagem que a cena recebe." : null;
+        }
+        public bool Usb => usbCam != null;
 
         // roteiro: "achar" = seguir o maior rosto que aparecer (sem cadastro); "soltar" = largar o alvo atual
         volatile bool pedirMaior, pedirSoltar; bool semConferir;   // alvo do "achar" não é conferido com o cadastro
@@ -161,7 +176,8 @@ namespace MiguelAngelusCast.Rastreio
         {
             if (ligar)
             {
-                if (!visca.Conectar(Cfg.Ip, Cfg.Porta)) return "Não conectou na câmera (veja a telemetria). Confira IP e porta, e se outro programa não está ocupando a conexão.";
+                if (usbCam != null) { if (!visca.ConectarUsb(usbCam)) return "A câmera USB não respondeu aos comandos de movimento (veja a telemetria)."; }
+                else if (!visca.Conectar(Cfg.Ip, Cfg.Porta)) return "Não conectou na câmera (veja a telemetria). Confira IP e porta, e se outro programa não está ocupando a conexão.";
                 real = true; tel.Evento("Câmera de verdade: LIGADO"); Registro.Info("rastreio: câmera de verdade ligada");
             }
             else { real = false; visca.Parar(); visca.Desconectar(); tel.Evento("Câmera de verdade: desligado"); Registro.Info("rastreio: câmera de verdade desligada"); }
@@ -388,11 +404,13 @@ namespace MiguelAngelusCast.Rastreio
                 // passou do centro: para de vez (só volta a andar quando sair da zona morta inteira; acaba com o vai e volta)
                 if (movX && Math.Sign(ex) != ladoX) movX = false; if (movY && Math.Sign(ey) != ladoY) movY = false;
                 ladoX = Math.Sign(ex); ladoY = Math.Sign(ey);
-                movX = Math.Abs(px) > (movX ? zona * 0.4f : zona); movY = Math.Abs(py) > (movY ? zona * 0.4f : zona);
+                // (0.1.33) Pixy (USB): a imagem chega mais atrasada e o motor é mais solto: zona morta maior no sobe e desce
+                float zonaY = usbCam != null ? zona * 1.6f : zona;
+                movX = Math.Abs(px) > (movX ? zona * 0.4f : zona); movY = Math.Abs(py) > (movY ? zonaY * 0.4f : zonaY);
                 // com o zoom aberto a mesma velocidade mexe pouco a imagem: acelera até 2,5x (zoom 0) e volta a 1x no zoom todo fechado
-                int zm = visca.Zoom; float k = zm >= 0 ? 1f + 1.5f * (1f - Math.Min(1f, zm / 16384f)) : 1.5f;
+                int zm = visca.Zoom; float k = usbCam != null ? 0.7f : zm >= 0 ? 1f + 1.5f * (1f - Math.Min(1f, zm / 16384f)) : 1.5f;   // USB: sem a aceleração do zoom aberto (e mais devagar)
                 if (movX) { float t = Math.Min(1, (Math.Abs(px) - zona * 0.4f) / (1 - zona * 0.4f)); vp = Math.Min(24, Math.Max(1, (int)Math.Round(maxPan * k * t))); dx = px > 0 ? 2 : 1; }
-                if (movY) { float t = Math.Min(1, (Math.Abs(py) - zona * 0.4f) / (1 - zona * 0.4f)); vt = Math.Min(20, Math.Max(1, (int)Math.Round(maxTilt * k * t))); dy = py > 0 ? 2 : 1; }
+                if (movY) { float t = Math.Min(1, (Math.Abs(py) - zonaY * 0.4f) / (1 - zonaY * 0.4f)); vt = Math.Min(20, Math.Max(1, (int)Math.Round(maxTilt * k * t))); dy = py > 0 ? 2 : 1; }
                 if (inverter) { if (dx != 3) dx = 3 - dx; if (dy != 3) dy = 3 - dy; }
                 // inverter o sentido de uma vez dá tranco: primeiro para (um ciclo), depois vai
                 if (real && movendo && vp > 0 && ultimoCmd[0] > 0 && ultimoCmd[2] != 3 && dx != 3 && dx != ultimoCmd[2]) { vp = 0; dx = 3; }

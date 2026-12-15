@@ -30,9 +30,14 @@ namespace MiguelAngelusCast.Motor
         volatile bool parar;
         readonly Thread linha;
 
+        // (0.1.33) a câmera que segue (Pixy) olha o mesmo quadro que a cena recebe: sem abrir a câmera duas vezes
+        static readonly ConcurrentDictionary<string, FonteWebcam> vivas = new ConcurrentDictionary<string, FonteWebcam>(StringComparer.OrdinalIgnoreCase);
+        public static FonteWebcam Viva(string nome) => string.IsNullOrEmpty(nome) ? null : vivas.TryGetValue(nome, out var f) ? f : null;
+
         public FonteWebcam(string nome, int l, int a, int qps)
         {
             this.nome = nome; L = l; A = a; this.qps = Math.Clamp(qps, 15, 60);
+            vivas[nome] = this;
             Spec = "webcam:" + nome; Estado = "abrindo";
             saida = new Imagem(l, a); Desenho.Preto(saida);
             linha = new Thread(Laco) { IsBackground = true, Name = "webcam " + nome };
@@ -121,7 +126,26 @@ namespace MiguelAngelusCast.Motor
             return chegou;
         }
 
-        public override void Dispose() { parar = true; }
+        // cópia reduzida (largura até 960) do quadro mais novo, se mudou; mantém a câmera aberta enquanto o rastreio pede
+        public bool Espiar(ref byte[] destino, out int largura, out int altura, ref long ultimo)
+        {
+            Interlocked.Exchange(ref ultimoPedido, Environment.TickCount64);
+            int f = Math.Max(1, (L + 959) / 960); largura = L / f; altura = A / f;
+            lock (trava)
+            {
+                if (pronta == null || seqPronta == ultimo || Estado != "ok") return false;
+                int tam = largura * altura * 4; if (destino == null || destino.Length != tam) destino = new byte[tam];
+                if (f == 1) Buffer.BlockCopy(pronta, 0, destino, 0, Math.Min(tam, pronta.Length));
+                else
+                {
+                    var o = pronta; var d = destino; int ol = L * 4, w = largura, ff = f;
+                    for (int y = 0; y < altura; y++) { int si = y * ff * ol, di = y * w * 4; for (int x = 0; x < w; x++, di += 4) { int s = si + x * ff * 4; d[di] = o[s]; d[di + 1] = o[s + 1]; d[di + 2] = o[s + 2]; d[di + 3] = 255; } }
+                }
+                ultimo = seqPronta; return true;
+            }
+        }
+
+        public override void Dispose() { parar = true; vivas.TryRemove(new KeyValuePair<string, FonteWebcam>(nome, this)); }
     }
 
     // ---------- DirectShow (só o necessário: listar as câmeras e abrir os controles) ----------
@@ -338,7 +362,9 @@ namespace MiguelAngelusCast.Motor
                 // velocidade 1..0x18 → de 1/60 a 1/6 da faixa por segundo
                 double v(int vel, int max) => faixaP * (1 / 60.0 + (vel - 1) / (double)(max - 1) * (1 / 6.0 - 1 / 60.0)) / 20;
                 vPan = m[6] == 1 ? -v(m[4], 0x18) : m[6] == 2 ? v(m[4], 0x18) : 0;
-                vTilt = m[7] == 1 ? v(m[5], 0x14) : m[7] == 2 ? -v(m[5], 0x14) : 0;   // UVC: tilt positivo = para cima
+                // (0.1.33) o sobe e desce anda na proporção da faixa dele (antes usava a do giro e subia rápido demais)
+                double fT = FTilt != null && FPan != null ? (FTilt.Max - FTilt.Min) / (double)Math.Max(1, FPan.Max - FPan.Min) : 1;
+                vTilt = m[7] == 1 ? v(m[5], 0x14) * fT : m[7] == 2 ? -v(m[5], 0x14) * fT : 0;   // UVC: tilt positivo = para cima
                 return null;
             }
             // zoom contínuo: 81 01 04 07 2p (aproximar) / 3p (afastar) / 00 (parar)

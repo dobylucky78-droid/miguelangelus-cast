@@ -81,7 +81,7 @@ if (NO_APP) {
   window.chrome.webview.addEventListener('message', e => {
     const m = e.data;
     if (m.tipo === 'quadro') desenharMonitores();
-    else if (m.tipo === 'estado') { Object.assign(E, m); renderCenas(); renderEfeitos(); if (typeof camadasEstado === 'function') camadasEstado(); if (typeof renderRoVivo === 'function') { renderRoVivo(); if (!document.activeElement?.closest('#roLista')) renderRoLista(); } }
+    else if (m.tipo === 'estado') { Object.assign(E, m); renderCenas(); renderEfeitos(); if (typeof camadasEstado === 'function') camadasEstado(); if (typeof trnEstado === 'function') trnEstado(); if (typeof renderRoVivo === 'function') { renderRoVivo(); if (!document.activeElement?.closest('#roLista')) renderRoLista(); } }
     else if (m.tipo === 'numeros') $('#numeros').textContent = `Saída ${E.saida || ''} · ${String(m.qps).replace('.', ',')} q/s · ${String(m.ms).replace('.', ',')} ms por quadro${m.atrasos ? ' · ' + m.atrasos + ' atrasos' : ''} · som: ${m.faltas || m.descartes ? `${m.faltas || 0} ${m.faltas === 1 ? 'falta' : 'faltas'} · ${m.descartes || 0} ${m.descartes === 1 ? 'descarte' : 'descartes'}` : 'sem falhas'}`;
     else if (m.tipo === 'versao') { $('#versao').textContent = 'versão ' + m.versao; $('#splashVersao').textContent = 'Versão ' + m.versao; $('#sobreVersao').textContent = 'versão ' + m.versao; }
     else if (m.tipo === 'fontesNdi') { preencherNdi(m.lista, m.erro); if (typeof cmNdi === 'function') cmNdi(m.lista, m.erro); }
@@ -97,6 +97,8 @@ if (NO_APP) {
     else if (m.tipo === 'camSel') CAM.sel = m.id;
     else if (m.tipo === 'roteiro') renderRoteiro(m);
     else if (m.tipo === 'capa') renderCapa(m);
+  else if (m.tipo === 'viasacra') renderViaSacra(m);   // (0.1.33) viasacra.js
+  else if (m.tipo === 'banco') renderBanco(m);
     else if (m.tipo === 'capaSug') renderSugestoes(m);
     else if (m.tipo === 'inicio') renderInicio(m);
     else if (m.tipo === 'rede') renderRede(m);
@@ -165,6 +167,7 @@ const ARR = { id: null, ativo: false, pos: -1, pendente: false, suprimir: false,
 // uma numa posição, ficavam difíceis de achar). O grupo se fecha com um clique no título; a ordem e as teclas 1 a 9
 // continuam as da lista inteira. Fica só neste computador (localStorage).
 function grupoDaCena(c) {
+  if ((c.id || '').startsWith('trn-')) return '🎓 Treinamento';     // (0.1.33) cenas da aba 🎓 Treinamento
   const f = c.fonte || '';
   if (f.startsWith('ndi:')) {
     const n = f.slice(4);
@@ -187,8 +190,21 @@ const lsCast = (k, v) => { try { if (v === undefined) return localStorage.getIte
 const agruparCenas = () => lsCast('cenasAgrupar') !== '0';
 function gruposFechados() { try { return new Set(JSON.parse(lsCast('cenasFechadas') || '[]')); } catch (_) { return new Set(); } }
 
+// (0.1.33) atalhos: cada camada de "em todas as cenas" vira um botão de ligar/desligar ao lado de "🖼 Em todas as cenas"
+function renderSobChips() {
+  const box = $('#sobChips'); if (!box) return;
+  const l = E.sobrepor || [];
+  box.innerHTML = l.map((k, i) => `<button class="peq sob-chip ${k.ligada ? 'on' : ''}" data-i="${i}" title="${k.ligada ? 'No ar em todas as cenas: clique para tirar' : 'Desligada: clique para pôr em todas as cenas'}">${k.ligada ? '●' : '○'} ${esc(typeof cmNomeCamada === 'function' ? cmNomeCamada(k) : (k.nome || k.fonte))}</button>`).join('');
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('.sob-chip'); if (!b) return;
+  const l = JSON.parse(JSON.stringify(E.sobrepor || [])), k = l[+b.dataset.i]; if (!k) return;
+  k.ligada = !k.ligada; E.sobrepor = l; renderSobChips();
+  enviar({ tipo: 'sobrepor', camadas: l, gravar: true });
+});
 function renderCenas() {
   if (ARR.ativo) { ARR.pendente = true; return; }
+  renderSobChips();
   const cena = id => E.cenas.find(c => c.id === id);
   const fech = c => telaoFechado(c) ? ' · ⚠ telão do MiguelAngelus fechado' : '';
   $('#nomePv').textContent = (cena(E.preview)?.nome || '') + fech(cena(E.preview));
@@ -453,6 +469,7 @@ function renderSaida(m) {
   $('#btnGravarTopo').classList.toggle('on', m.gravando);
   $('#btnGravarTopo').textContent = m.gravando ? `■ Gravando ${m.tempoGrav} · Parar` : '● Gravar';
 }
+$('#btnJanelaSaida').onclick = () => enviar({ tipo: 'janelaSaida' });   // (0.1.33)
 $('#btnGravar').onclick = $('#btnGravarTopo').onclick = () => {
   if (S.gravando && !confirm('Parar a gravação?')) return;
   enviar({ tipo: 'gravar', ligar: !S.gravando });
@@ -1218,6 +1235,7 @@ function renderCapa(m) {
   if (m.msg) { $('#cpMsg').textContent = m.msg; clearTimeout(CP.tMsg); CP.tMsg = setTimeout(() => $('#cpMsg').textContent = '', 10000); }
   const aj = c.Ajustes?.[c.Modelo || 'arco'];
   $('#cpAjVoltar').disabled = !aj || !Object.keys(aj).length;
+  if (typeof vsMostrar === 'function') vsMostrar();   // (0.1.33) o painel da Via Sacra segue o tipo e o desenho da capa
 }
 function capaMudar(f) { if (!CP.cfg) return; f(CP.cfg); enviar({ tipo: 'capaMudar', cfg: CP.cfg, modo: CP.modo }); }
 for (const [id, k] of Object.entries(CP_CAMPOS)) $('#' + id).addEventListener('input', e => { clearTimeout(CP.tDig); CP.tDig = setTimeout(() => capaMudar(c => c[k] = e.target.value), 350); });

@@ -15,7 +15,16 @@ namespace MiguelAngelusCast.Rastreio
         public volatile int Zoom = -1;          // posição do zoom, se a câmera responder
         public volatile string UltimaPosicao;   // resposta crua da posição pan/tilt
         volatile string perguntando = "";
-        public bool Conectado => cli != null && cli.Connected;
+        public bool Conectado => usb != null || (cli != null && cli.Connected);
+        // (0.1.33) câmera USB (Pixy): os mesmos comandos vão para o controle USB do Cast
+        Motor.CameraCfg usb;
+        public bool ConectarUsb(Motor.CameraCfg c)
+        {
+            Desconectar();
+            var u = Motor.Uvc.Da(c.Dispositivo);
+            if (u == null || !u.TemPtz) { evento("câmera USB sem motor: " + c.Nome); return false; }
+            usb = c; evento("câmera USB: " + c.Nome); return true;
+        }
 
         public Visca(Action<string> evento) { this.evento = evento; }
 
@@ -66,6 +75,15 @@ namespace MiguelAngelusCast.Rastreio
 
         bool Enviar(params byte[] b)
         {
+            var cu = usb;
+            if (cu != null)
+            {
+                var u = Motor.Uvc.Da(cu.Dispositivo); if (u == null) return false;
+                if (b.Length >= 4 && b[1] == 0x09) { Zoom = u.FZoom == null ? -1 : (int)Math.Round((u.FZoom.Atual - u.FZoom.Min) / (double)Math.Max(1, u.FZoom.Max - u.FZoom.Min) * 0x4000); perguntando = ""; return true; }
+                // a Pixy gira ao contrário da imagem ("direita" leva a imagem para a esquerda, conferido em 15/12): o rastreio pensa na imagem
+                if (b.Length >= 9 && b[2] == 0x06 && b[3] == 0x01 && (b[6] == 1 || b[6] == 2)) { b = (byte[])b.Clone(); b[6] = (byte)(3 - b[6]); }
+                _ = u.Visca(cu, b); return true;
+            }
             lock (trava)
             {
                 if (fluxo == null) return false;
@@ -84,6 +102,8 @@ namespace MiguelAngelusCast.Rastreio
 
         public void Desconectar()
         {
+            var cu = usb; usb = null;
+            if (cu != null) { try { _ = Motor.Uvc.Da(cu.Dispositivo)?.Visca(cu, new byte[] { 0x81, 0x01, 0x06, 0x01, 1, 1, 3, 3, 0xFF }); } catch { } }
             var c = cli; cli = null;
             if (c != null) { try { fluxo?.Write(new byte[] { 0x81, 0x01, 0x06, 0x01, 1, 1, 3, 3, 0xFF }, 0, 9); } catch { } try { c.Close(); } catch { } }
             fluxo = null;

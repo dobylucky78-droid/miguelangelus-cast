@@ -71,14 +71,39 @@ namespace MiguelAngelusCast.Rastreio
         }
     }
 
+    // (0.1.33) de onde o rastreio tira a imagem: NDI (câmeras de rede) ou a câmera USB que a cena já recebe (Pixy)
+    interface IReceptor : IDisposable
+    {
+        int Recebidos { get; set; }
+        bool Querer { get; set; }
+        bool Pegar(ref byte[] destino, out int largura, out int altura, ref int ultimo);
+    }
+
+    sealed class ReceptorWebcam : IReceptor
+    {
+        readonly string nome; long ultimoQ = -1; int seq;
+        public int Recebidos { get; set; }
+        public bool Querer { get; set; } = true;
+        public ReceptorWebcam(string nome) { this.nome = nome; }
+        public bool Pegar(ref byte[] destino, out int largura, out int altura, ref int ultimo)
+        {
+            largura = altura = 0;
+            var f = MiguelAngelusCast.Motor.FonteWebcam.Viva(nome); if (f == null) return false;
+            if (!f.Espiar(ref destino, out largura, out altura, ref ultimoQ)) return false;
+            Recebidos++; seq++; ultimo = seq; return true;
+        }
+        public void Dispose() { }
+    }
+
     // Guarda sempre o quadro mais recente (BGRX), copiado do NDI
-    sealed class Receptor : IDisposable
+    sealed class Receptor : IReceptor
     {
         IntPtr recv; Thread laco; volatile bool rodando = true;
         readonly object trava = new object();
         byte[] buf = new byte[0]; int w, h, seq;
-        public int Recebidos;
-        public volatile bool Querer = true;   // a análise pede o próximo quadro
+        int recebidos; public int Recebidos { get => recebidos; set => recebidos = value; }
+        volatile bool querer = true;
+        public bool Querer { get => querer; set => querer = value; }   // a análise pede o próximo quadro
 
         public Receptor(NdiRx.Fonte f, bool leve)
         {
@@ -95,7 +120,7 @@ namespace MiguelAngelusCast.Rastreio
                 var q = new NdiRx.Quadro();
                 if (NdiRx.NDIlib_recv_capture_v2(recv, ref q, IntPtr.Zero, IntPtr.Zero, 500) != 1) continue;
                 int n = q.bytesPorLinha * q.altura;
-                if (!Querer) { Recebidos++; NdiRx.NDIlib_recv_free_video_v2(recv, ref q); continue; }   // ninguém pediu: não copia
+                if (!Querer) { recebidos++; NdiRx.NDIlib_recv_free_video_v2(recv, ref q); continue; }   // ninguém pediu: não copia
                 Querer = false;
                 lock (trava)
                 {
@@ -104,7 +129,7 @@ namespace MiguelAngelusCast.Rastreio
                     else for (int y = 0; y < q.altura; y++) Marshal.Copy(q.dados + y * q.bytesPorLinha, buf, y * q.largura * 4, q.largura * 4);
                     w = q.largura; h = q.altura; seq++;
                 }
-                Recebidos++;
+                recebidos++;
                 NdiRx.NDIlib_recv_free_video_v2(recv, ref q);
             }
         }

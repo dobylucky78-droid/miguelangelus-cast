@@ -396,7 +396,7 @@ namespace MiguelAngelusCast.Motor
                         var r = c.Modelo == "faixa" ? Tr(new RectangleF(.66f * W, .1f * H, .28f * W, .8f * H), .66f * W, .1f * H, aI, W, H) : caixaImg;
                         if (caixas != null) caixas["imagem"] = r;
                         if (c.Modelo == "dividida") using (var lg = new LinearGradientBrush(RectangleF.Inflate(r, 1, 1), P.I1, P.I2, 70f)) g.FillRectangle(lg, r);
-                        Simbolo(g, r, P.Acento, null, u, SimboloNatal(c));
+                        Simbolo(g, r, P.Acento, null, u, SimboloNatal(c), SimboloCruz(c));
                     }
                     else
                     {
@@ -413,7 +413,7 @@ namespace MiguelAngelusCast.Motor
                         var st = g.Save(); g.SetClip(forma);
                         using (var lg = new LinearGradientBrush(RectangleF.Inflate(caixaImg, 1, 1), P.I1, P.I2, 70f)) g.FillRectangle(lg, caixaImg);
                         if (foto != null) Cobrir(g, foto, caixaImg, L);
-                        else Simbolo(g, caixaImg, P.Acento, c.Imagem == "simbolo" ? null : "Escolha a imagem nos ajustes", u, SimboloNatal(c));
+                        else Simbolo(g, caixaImg, P.Acento, c.Imagem == "simbolo" ? null : "Escolha a imagem nos ajustes", u, SimboloNatal(c), SimboloCruz(c));
                         if (c.Modelo == "vitral") Vitral(g, caixaImg, P, u, px);
                         g.Restore(st);
                     }
@@ -501,7 +501,7 @@ namespace MiguelAngelusCast.Motor
                     if (!string.IsNullOrWhiteSpace(c.Extra))
                         using (var fEx = Fonte(LT.Tit, 2.2f * u * Math.Min(LT.TitEscala, 1.15f), LT.TitEstilo, true))
                             y += .6f * u + Bloco(g, c.Extra.Trim(), fEx, bAc, x0, y + .6f * u, tw, L.centro, 1.2f);
-                    string chamada = fim && string.IsNullOrWhiteSpace(c.Proxima) ? (Evento(c) ? (TemaUsado(c) == "natal" ? "Feliz e santo Natal!" : "Deus abençoe você e a sua família") : "Deus abençoe a sua semana") : L.chamada ? c.Chamada : null;
+                    string chamada = fim && string.IsNullOrWhiteSpace(c.Proxima) ? (Evento(c) ? (TemaUsado(c) == "natal" ? "Feliz e santo Natal!" : TemaUsado(c) == "quaresma" ? "Por tua santa cruz remiste o mundo" : "Deus abençoe você e a sua família") : "Deus abençoe a sua semana") : L.chamada ? c.Chamada : null;
                     if (!string.IsNullOrWhiteSpace(chamada))
                         using (var fCh = Fonte(LT.Corpo, 1.35f * u, FontStyle.Regular)) y += 1.2f * u + Bloco(g, chamada.Trim(), fCh, bSu, x0, y + 1.2f * u, tw, L.centro, 1.4f);
 
@@ -976,9 +976,12 @@ namespace MiguelAngelusCast.Motor
         // desenho próprio do Cast: raios, hóstia com cruz e cálice (o mesmo do protótipo)
         // (0.1.32) num evento de Natal o símbolo vira a estrela de Belém sobre a manjedoura (desenho próprio)
         static bool SimboloNatal(CapaCfg c) => Evento(c) && TemaUsado(c) is "natal" or "advento";
-        static void Simbolo(Graphics g, RectangleF r, Color cor, string aviso, float u, bool natal = false)
+        // (0.1.33) num evento da Quaresma (Via Sacra) o símbolo vira a cruz com o pano roxo e a coroa de espinhos
+        static bool SimboloCruz(CapaCfg c) => Evento(c) && TemaUsado(c) == "quaresma";
+        static void Simbolo(Graphics g, RectangleF r, Color cor, string aviso, float u, bool natal = false, bool cruz = false)
         {
             if (natal) { SimboloBelem(g, r, cor); }
+            else if (cruz) { SimboloCruzEspinhos(g, r, cor); }
             else
             {
             float esc = Math.Min(r.Width * .66f / 220, r.Height * .66f / 300), w = 220 * esc, h = 300 * esc;
@@ -1002,8 +1005,40 @@ namespace MiguelAngelusCast.Motor
                 using (var f = new Font("Segoe UI", 1.2f * u, GraphicsUnit.Pixel)) using (var b = new SolidBrush(Color.FromArgb(220, 255, 255, 255)))
                     g.DrawString(aviso, f, b, new RectangleF(r.X, r.Bottom - 4 * u, r.Width, 3 * u), new StringFormat { Alignment = StringAlignment.Center });
         }
-        static void SimboloBelem(Graphics g, RectangleF r, Color cor)
+        static void SimboloCruzEspinhos(Graphics g, RectangleF r, Color cor)
         {
+            float esc = Math.Min(r.Width * .7f / 240, r.Height * .7f / 300), w = 240 * esc, h = 300 * esc;
+            var st = g.Save(); g.TranslateTransform(r.X + (r.Width - w) / 2, r.Y + (r.Height - h) / 2); g.ScaleTransform(esc, esc);
+            using (var raio = new Pen(Color.FromArgb(110, cor), 1.2f))
+                foreach (var (x2, y2) in new[] { (0, 30), (40, 0), (200, 0), (240, 30), (0, 110), (240, 110) }) g.DrawLine(raio, 120, 90, x2, y2);
+            using (var cb = new SolidBrush(Color.FromArgb(240, cor)))
+            {
+                g.FillRectangle(cb, 108, 20, 24, 270);              // haste
+                g.FillRectangle(cb, 50, 78, 140, 22);               // braço
+            }
+            // pano (estola) pendurado nos braços
+            using (var pano = new GraphicsPath())
+            {
+                pano.AddBezier(62, 100, 70, 150, 86, 170, 96, 210); pano.AddLine(96, 210, 108, 206);
+                pano.AddBezier(108, 206, 104, 160, 100, 130, 108, 100); pano.CloseFigure();
+                pano.AddBezier(178, 100, 170, 150, 154, 170, 144, 210); pano.AddLine(144, 210, 132, 206);
+                pano.AddBezier(132, 206, 136, 160, 140, 130, 132, 100); pano.CloseFigure();
+                using var pb = new SolidBrush(Hex("#fbf6e8")); g.FillPath(pb, pano);
+                using var pp = new Pen(cor, 2); g.DrawPath(pp, pano);
+            }
+            // coroa de espinhos ao pé da cruz
+            using (var pc = new Pen(Color.FromArgb(235, cor), 3.2f))
+            {
+                g.DrawEllipse(pc, 70, 262, 100, 28); g.DrawEllipse(pc, 74, 258, 92, 30);
+                for (int i = 0; i < 14; i++)
+                {
+                    double a = i * Math.PI * 2 / 14; float cx = 120 + (float)Math.Cos(a) * 50, cy = 275 + (float)Math.Sin(a) * 14;
+                    g.DrawLine(pc, cx, cy, cx + (float)Math.Cos(a + .9) * 9, cy + (float)Math.Sin(a + .9) * 9 - 4);
+                }
+            }
+            g.Restore(st);
+        }
+        static void SimboloBelem(Graphics g, RectangleF r, Color cor)        {
             float esc = Math.Min(r.Width * .7f / 240, r.Height * .7f / 300), w = 240 * esc, h = 300 * esc;
             var st = g.Save(); g.TranslateTransform(r.X + (r.Width - w) / 2, r.Y + (r.Height - h) / 2); g.ScaleTransform(esc, esc);
             // raios da estrela descendo sobre a manjedoura

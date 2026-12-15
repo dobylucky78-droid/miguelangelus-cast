@@ -53,6 +53,34 @@
   #btOuvir { padding: 6px 10px; border-radius: 20px; font-size: 13px; font-weight: 700; } #btOuvir.on { background: var(--ok); border-color: var(--ok); color: #06210c; }
   .toast { position: fixed; left: 50%; bottom: 230px; transform: translateX(-50%); background: #333e; color: #fff; padding: 9px 16px; border-radius: 20px; font-size: 14px; z-index: 20; pointer-events: none; transition: opacity .3s; max-width: 90%; text-align: center; }
   @media (min-width: 700px) { main, .nav { max-width: 640px; width: 100%; margin: 0 auto; } }
+/* (0.1.33) 🕹 joystick virtual da câmera */
+.cam { margin: 0 14px 10px; background: var(--cx, #1d1d22); border-radius: 14px; padding: 10px 12px; }
+.cam .r { display: flex; justify-content: space-between; align-items: center; }
+.cam-lista { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.cam-lista button { border: 1px solid #555; background: transparent; color: inherit; border-radius: 16px; padding: 6px 12px; font-size: 14px; }
+.cam-lista button.on { background: #f0c44c; color: #111; border-color: #f0c44c; font-weight: 700; }
+.cam-pad { display: flex; align-items: center; justify-content: space-around; gap: 12px; }
+.joy { position: relative; width: 190px; height: 190px; border-radius: 50%; background: radial-gradient(circle, #2c2c34 0%, #17171b 70%); border: 2px solid #444; touch-action: none; }
+.joy .pino { position: absolute; left: 50%; top: 50%; width: 70px; height: 70px; margin: -35px 0 0 -35px; border-radius: 50%; background: #f0c44c; box-shadow: 0 2px 10px #0008; pointer-events: none; }
+.joy .s { position: absolute; color: #888; font-size: 14px; pointer-events: none; }
+.zoom { display: flex; flex-direction: column; gap: 12px; }
+.zoom button { width: 64px; height: 64px; border-radius: 14px; border: 1px solid #555; background: #26262c; color: inherit; font-size: 26px; touch-action: none; }
+.zoom button.on { background: #f0c44c; color: #111; }
+/* (0.1.33) 🎓 treinamento: cenas e botões */
+.trn { margin: 0 14px 10px; background: var(--cx, #1d1d22); border-radius: 14px; padding: 10px 12px; }
+.trn-cenas { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
+.trn-cenas button { min-height: 52px; border-radius: 12px; border: 1px solid #444; background: #26262c; color: inherit; font-size: 15px; font-weight: 600; padding: 6px; }
+.trn-cenas button.ar { background: #c0392b; border-color: #e74c3c; color: #fff; }
+.trn-tg { display: flex; flex-wrap: wrap; gap: 6px; }
+.trn-tg button { flex: 1 1 30%; min-height: 42px; border-radius: 10px; border: 1px solid #555; background: transparent; color: inherit; font-size: 14px; }
+.trn-tg button.on { background: #f0c44c; color: #111; border-color: #f0c44c; font-weight: 700; }
+/* (0.1.33) abas: Ao vivo · Treinamento */
+.abas { display: flex; gap: 6px; margin: 0 14px 10px; }
+.abas button { flex: 1; min-height: 40px; border-radius: 10px; border: 1px solid #444; background: transparent; color: inherit; font-size: 15px; font-weight: 600; }
+.abas button.on { background: #f0c44c; color: #111; border-color: #f0c44c; }
+body.aba-treino main, body.aba-treino .nav { display: none !important; }
+body:not(.aba-treino) #trn { display: none !important; }
+#btCam.on { background: #f0c44c; color: #111; border-radius: 8px; }
 </style>
 </head>
 <body>
@@ -74,11 +102,13 @@
   <span id="pt" class="pt"></span>
   <img src="/icone.svg" alt="" style="width:30px;height:30px;border-radius:7px">
   <span class="nome"><b>Miguel</b>Angelus Cast</span>
+  <button id="btCam" title="Joystick da câmera">🕹</button>
   <button id="btOuvir" title="Ouvir aqui o som da transmissão (use fone na igreja)">🎧</button>
   <span id="seloGrav" class="selo grav" hidden>⏺ REC</span>
   <span id="seloVivo" class="selo">fora do ar</span>
 </div>
 <div id="faixa" class="faixa" hidden>Reconectando…</div>
+<div id="abas" class="abas" hidden><button data-aba="vivo">● Ao vivo</button><button data-aba="treino">🎓 Treinamento</button></div>
 
 <main>
   <div class="cx ar"><div class="r">No ar (Programa)</div><div class="v" id="vPrograma">—</div></div>
@@ -89,6 +119,24 @@
     <div class="mom"><span>Depois: <b id="vDepois">—</b></span><span id="vN"></span></div>
   </div>
 </main>
+
+<div id="trn" class="trn" hidden>
+  <div class="r"><b>🎓 Treinamento</b></div>
+  <div id="trnCenas" class="trn-cenas"></div>
+  <div class="trn-tg">
+    <button data-trn="eu">👤 Eu</button><button data-trn="cel">📱 Celular</button><button data-trn="fundo">🌄 Fundo</button>
+    <button data-trn="seguir">🎯 Seguir</button><button data-trn="logo">🏛 Logo</button><button data-trn="selo">🏷 Selo</button>
+  </div>
+</div>
+
+<div id="cam" class="cam" hidden>
+  <div class="r"><b>🕹 Câmera</b><span class="sutil" id="camMsg">arraste a bolinha</span></div>
+  <div id="camLista" class="cam-lista"></div>
+  <div class="cam-pad">
+    <div id="joy" class="joy"><span class="s" style="top:6px;left:50%;transform:translateX(-50%)">▲</span><span class="s" style="bottom:6px;left:50%;transform:translateX(-50%)">▼</span><span class="s" style="left:8px;top:50%;transform:translateY(-50%)">◀</span><span class="s" style="right:8px;top:50%;transform:translateY(-50%)">▶</span><div class="pino" id="pino"></div></div>
+    <div class="zoom"><button id="zMais" title="Aproximar">＋</button><button id="zMenos" title="Afastar">－</button></div>
+  </div>
+</div>
 
 <div class="nav">
   <div class="setas">
@@ -134,6 +182,17 @@ function render() {
   v.textContent = c.aoVivo ? '● AO VIVO ' + fmt(c.tempoAr) : 'fora do ar';
   v.classList.toggle('vivo', !!c.aoVivo);
   $('#seloGrav').hidden = !c.gravando;
+  // (0.1.33) 🎓 cenas do treinamento: aparecem quando existem no Cast
+  const trn = (c.cenas || []).filter(x => (x.id || '').startsWith('trn-'));
+  $('#trn').hidden = !trn.length;
+  $('#abas').hidden = !trn.length;
+  if (!trn.length) aba('vivo', true);
+  if (trn.length) {
+    const html = trn.map(x => `<button data-cena="${x.id}" class="${x.id === c.programa ? 'ar' : ''}">${(x.nome || '').replace(/^🎓\s*/, '').replace(/[<>&"]/g, '')}</button>`).join('');
+    if ($('#trnCenas').innerHTML !== html) $('#trnCenas').innerHTML = html;
+    const t = c.treino || {};
+    document.querySelectorAll('[data-trn]').forEach(b => b.classList.toggle('on', !!t[b.dataset.trn]));
+  }
   if (c.gravando) $('#seloGrav').textContent = '⏺ ' + fmt(c.tempoGrav);
 }
 
@@ -150,10 +209,10 @@ async function atualizar() {
   relogio = setTimeout(atualizar, document.visibilityState === 'visible' ? 1000 : 5000);
 }
 
-async function cmd(c) {
+async function cmd(c, extra) {
   vibrar();
   try {
-    const r = await fetch('/api/cmd?t=' + encodeURIComponent(token), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd: c }) });
+    const r = await fetch('/api/cmd?t=' + encodeURIComponent(token), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ cmd: c }, extra || {})) });
     if (r.status === 401) { esquecer(); return mostrarPareamento('Este celular foi tirado no Cast. Pareie de novo.'); }
     const j = await r.json();
     if (!j.ok) toast(j.msg || 'Não deu');
@@ -233,7 +292,61 @@ $('#btOuvir').addEventListener('click', () => { vibrar(); ouvir(!Ouvir.on); });
 // tela acesa (só com HTTPS ou navegador que deixa; sem isso, a tela apaga como de costume)
 async function manterAcesa() { try { if ('wakeLock' in navigator && document.visibilityState === 'visible') await navigator.wakeLock.request('screen'); } catch (_) {} }
 
-document.addEventListener('click', e => { const b = e.target.closest('button[data-cmd]'); if (b && !b.disabled) cmd(b.dataset.cmd); manterAcesa(); });
+// (0.1.33) 🕹 joystick virtual: enquanto o dedo está na bolinha (ou no + / -), repete a cada 200 ms; soltou = para
+const Cam = { id: '', x: 0, y: 0, z: 0, laco: 0, lista: [] };
+try { Cam.id = localStorage.getItem('cast.celular.cam') || ''; } catch (_) {}
+async function camLista() {
+  try {
+    const r = await fetch('/api/cameras?t=' + encodeURIComponent(token), { cache: 'no-store' }); const j = await r.json();
+    Cam.lista = j.cams || [];
+    if (!Cam.lista.some(c => c.id === Cam.id)) Cam.id = Cam.lista[0]?.id || '';
+    $('#camLista').innerHTML = Cam.lista.length ? Cam.lista.map(c => `<button data-cam="${c.id}" class="${c.id === Cam.id ? 'on' : ''}">${c.nome.replace(/[<>&"]/g, '')}</button>`).join('') : '<span class="sutil">Nenhuma câmera com motor em Ajustes › Câmeras.</span>';
+  } catch (_) { $('#camMsg').textContent = 'sem conexão'; }
+}
+$('#camLista').addEventListener('click', e => { const b = e.target.closest('[data-cam]'); if (!b) return; Cam.id = b.dataset.cam; try { localStorage.setItem('cast.celular.cam', Cam.id); } catch (_) {} vibrar(); camLista(); });
+$('#btCam').addEventListener('click', () => { const abrir = $('#cam').hidden; $('#cam').hidden = !abrir; $('#btCam').classList.toggle('on', abrir); if (abrir) camLista(); });
+async function camMandar() {
+  if (!Cam.id) return;
+  try { const r = await fetch('/api/ptz?t=' + encodeURIComponent(token), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cam: Cam.id, x: Cam.x, y: Cam.y, z: Cam.z }) }); const j = await r.json(); $('#camMsg').textContent = j.ok ? (Cam.x || Cam.y || Cam.z ? 'movendo…' : 'parada') : (j.msg || 'não deu'); }
+  catch (_) { $('#camMsg').textContent = 'sem conexão'; }
+}
+function camComecar() { if (!Cam.laco) { camMandar(); Cam.laco = setInterval(camMandar, 200); } }
+function camParar() { clearInterval(Cam.laco); Cam.laco = 0; Cam.x = Cam.y = Cam.z = 0; $('#pino').style.transform = ''; camMandar(); }
+(() => {
+  const joy = $('#joy'); let dedo = null;
+  const mover = e => {
+    const r = joy.getBoundingClientRect(), raio = r.width / 2 - 35;
+    let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2); const d = Math.hypot(dx, dy);
+    if (d > raio) { dx *= raio / d; dy *= raio / d; }
+    $('#pino').style.transform = `translate(${dx}px,${dy}px)`;
+    Cam.x = +(dx / raio).toFixed(2); Cam.y = +(dy / raio).toFixed(2);
+  };
+  joy.addEventListener('pointerdown', e => { dedo = e.pointerId; joy.setPointerCapture(dedo); vibrar(); mover(e); camComecar(); });
+  joy.addEventListener('pointermove', e => { if (e.pointerId === dedo) mover(e); });
+  const soltar = e => { if (e.pointerId !== dedo) return; dedo = null; camParar(); };
+  joy.addEventListener('pointerup', soltar); joy.addEventListener('pointercancel', soltar);
+  for (const [id, z] of [['#zMais', 0.6], ['#zMenos', -0.6]]) {
+    const b = $(id);
+    b.addEventListener('pointerdown', e => { b.setPointerCapture(e.pointerId); b.classList.add('on'); vibrar(); Cam.z = z; camComecar(); });
+    const fim = () => { b.classList.remove('on'); camParar(); };
+    b.addEventListener('pointerup', fim); b.addEventListener('pointercancel', fim);
+  }
+})();
+
+// (0.1.33) abas: a escolhida fica guardada neste celular
+function aba(qual, semGuardar) {
+  document.body.classList.toggle('aba-treino', qual === 'treino');
+  document.querySelectorAll('[data-aba]').forEach(b => b.classList.toggle('on', b.dataset.aba === qual));
+  if (!semGuardar) try { localStorage.setItem('cast.celular.aba', qual); } catch (_) {}
+}
+try { aba(localStorage.getItem('cast.celular.aba') || 'vivo', true); } catch (_) { aba('vivo', true); }
+document.addEventListener('click', e => {
+  const ab = e.target.closest('[data-aba]'); if (ab) { vibrar(); aba(ab.dataset.aba); }
+  const b = e.target.closest('button[data-cmd]'); if (b && !b.disabled) cmd(b.dataset.cmd);
+  const cn = e.target.closest('button[data-cena]'); if (cn) cmd('direto', { cena: cn.dataset.cena });
+  const tg = e.target.closest('button[data-trn]'); if (tg) cmd('treino', { qual: tg.dataset.trn });
+  manterAcesa();
+});
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { manterAcesa(); atualizar(); } });
 setInterval(() => { if (token && Date.now() - ultimoOk > 4000) conectado(false); }, 2000);
 $('#parOk').addEventListener('click', parear);

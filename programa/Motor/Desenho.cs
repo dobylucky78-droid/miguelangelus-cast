@@ -181,6 +181,81 @@ namespace MiguelAngelusCast.Motor
             }
         }
 
+        // (0.1.33) moldura de celular (genérica, sem marca) em volta da tela r: corpo escuro com cantos redondos, aro
+        // claro fino, cantos da tela arredondados e a "ilha" no alto. Bordas suavizadas (1 px) para não serrilhar.
+        // cópia de um pedaço do quadro (recortado ao quadro), para desfazer o que caiu fora dos cantos redondos
+        public static uint[] Copiar(Imagem d, System.Drawing.Rectangle r)
+        {
+            var c = new uint[Math.Max(0, r.Width) * Math.Max(0, r.Height)];
+            fixed (byte* p0 = d.Px)
+            {
+                uint* p = (uint*)p0;
+                for (int y = 0; y < r.Height; y++)
+                {
+                    int yy = r.Y + y; if (yy < 0 || yy >= d.A) continue;
+                    for (int x = 0; x < r.Width; x++) { int xx = r.X + x; if (xx >= 0 && xx < d.L) c[y * r.Width + x] = p[(long)yy * d.L + xx]; }
+                }
+            }
+            return c;
+        }
+
+        public static void Celular(Imagem d, System.Drawing.Rectangle r, uint[] antes = null)
+        {
+            // medidas de um celular de 6,1" (tela 393 pt de largura): borda ≈ 3,4% do aparelho, cantos da tela ≈ 55 pt,
+            // ilha 126 × 37 pt a 11 pt do alto
+            float t = Math.Max(3, r.Width * 0.0365f);                  // espessura do corpo em volta da tela
+            float ri = Math.Max(6, r.Width * 0.14f), ro = ri + t;      // raios dos cantos: tela e corpo
+            float cx0 = r.X - t, cy0 = r.Y - t, cx1 = r.Right + t, cy1 = r.Bottom + t;
+            float iw = r.Width * 0.32f, ih = Math.Max(4, r.Width * 0.094f), ix = r.X + (r.Width - iw) / 2, iy = r.Y + r.Width * 0.028f;
+            int x0 = Math.Max(0, (int)cx0 - 2), x1 = Math.Min(d.L, (int)cx1 + 2), y0 = Math.Max(0, (int)cy0 - 2), y1 = Math.Min(d.A, (int)cy1 + 2);
+            const uint corpo = 0xFF141416, aro = 0xFF9A9CA3, ilha = 0xFF050506;
+            // distância (com sinal) até um retângulo de cantos redondos: < 0 dentro
+            static float Dist(float px, float py, float ax, float ay, float bx, float by, float rad)
+            {
+                float qx = Math.Max(Math.Max(ax + rad - px, px - (bx - rad)), 0), qy = Math.Max(Math.Max(ay + rad - py, py - (by - rad)), 0);
+                float fora = MathF.Sqrt(qx * qx + qy * qy);
+                float dentro = Math.Min(Math.Max(Math.Max(ax + rad - px, px - (bx - rad)), Math.Max(ay + rad - py, py - (by - rad))), 0);
+                return fora + dentro - rad;
+            }
+            static uint Mistura(uint baixo, uint cima, float k)
+            {
+                if (k <= 0) return baixo; if (k >= 1) return cima | 0xFF000000;
+                int a = (int)(k * 256);
+                int C(int s) { int b = (int)(baixo >> s) & 255, c = (int)(cima >> s) & 255; return b + (((c - b) * a) >> 8); }
+                return 0xFF000000 | (uint)C(16) << 16 | (uint)C(8) << 8 | (uint)C(0);
+            }
+            fixed (byte* p0 = d.Px)
+            {
+                uint* p = (uint*)p0;
+                for (int y = y0; y < y1; y++)
+                {
+                    uint* l = p + (long)y * d.L; float py = y + 0.5f;
+                    for (int x = x0; x < x1; x++)
+                    {
+                        float px = x + 0.5f;
+                        float dOut = Dist(px, py, cx0, cy0, cx1, cy1, ro);
+                        bool naCaixa = antes != null && x >= r.X && x < r.Right && y >= r.Y && y < r.Bottom;
+                        if (dOut > 1)                                                    // fora do aparelho
+                        {
+                            if (naCaixa) l[x] = antes[(y - r.Y) * r.Width + (x - r.X)];  // a imagem não vaza pelos cantos
+                            continue;
+                        }
+                        if (naCaixa && dOut > 0) l[x] = Mistura(antes[(y - r.Y) * r.Width + (x - r.X)], l[x], 1 - dOut);
+                        float dIn = Dist(px, py, r.X, r.Y, r.Right, r.Bottom, ri);
+                        float dIl = Dist(px, py, ix, iy, ix + iw, iy + ih, ih / 2);
+                        uint c = l[x];
+                        if (dIn > -1)                                                    // corpo (e a borda da tela)
+                        {
+                            uint cor = dOut > -2.5f ? aro : corpo;                       // aro claro fino por fora
+                            c = Mistura(c, cor, Math.Min(Math.Clamp(1 - dOut, 0, 1), Math.Clamp(dIn + 1, 0, 1) + (dIn > 0 ? 1 : 0)));
+                        }
+                        if (dIl < 1) c = Mistura(c, ilha, Math.Clamp(1 - dIl, 0, 1));
+                        l[x] = c;
+                    }
+                }
+            }
+        }
+
         // a + (b − a)·k/256, dois canais de cada vez
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public static uint Mistura(uint a, uint b, int k)

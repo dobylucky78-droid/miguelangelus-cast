@@ -61,4 +61,4 @@ O programa sai "self-contained": não precisa instalar o .NET no computador da i
 ## Licença
 
 MIT — veja `LICENSE`. Componentes de terceiros mantêm as suas licenças (FFmpeg: LGPL 2.1, roda como programa separado; WebView2: Microsoft; NDI: termos da Vizrt NDI AB;
-modelos do kit de rastreio: YuNet MIT, SFace Apache 2.0).
+modelos do kit de rastreio: YuNet MIT, SFace Apache 2.0; recorte de pessoa do 🌄 Fundo: PP-HumanSeg do PaddleSeg, via OpenCV Zoo, Apache 2.0 — licença em `programa/modelos/LICENSE_pphumanseg.txt`).
