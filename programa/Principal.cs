@@ -586,16 +586,30 @@ namespace MiguelAngelusCast
             var f = k?.Fonte ?? TrnCenas().FirstOrDefault(c => c.Id == "trn-so-eu")?.Fonte ?? "";
             return f.StartsWith("recorte:") && f.Contains('|') ? f.Substring(f.IndexOf('|') + 1) : f;
         }
+        string trnPessoa = "";   // 🎯 quem seguir no treinamento: id de Pessoas (cadastro com consentimento) ou "" = o maior rosto
         string TreinoSeguir(bool ligar, string spec)
         {
-            // 🎯 a câmera do 👤 acha o maior rosto e segue (Pixy pela USB; câmera de rede por VISCA)
+            // 🎯 a câmera do 👤 segue a pessoa escolhida (rosto cadastrado) ou o maior rosto (Pixy pela USB; câmera de rede por VISCA)
             string texto;
             if (ligar)
             {
                 spec = string.IsNullOrEmpty(spec) ? TrnCamEu() : spec;
                 var c = Cameras.PorSpec(spec) ?? (spec.StartsWith("webcam:") ? Cameras.Lista.FirstOrDefault(x => x.Fonte == spec) : null);
                 if (c == null) texto = "Esta câmera não está em Ajustes › Câmeras (com o motor): cadastre-a lá para ela poder seguir.";
-                else { var e = PrepararRastreio(c); if (e == null) { rastreio.AcharMaior(); texto = "🎯 A " + c.Nome + " está seguindo o maior rosto."; } else texto = e; }
+                else
+                {
+                    var e = PrepararRastreio(c);
+                    var pe = string.IsNullOrEmpty(trnPessoa) ? null : MiguelAngelusCast.Rastreio.Pessoas.Achar(trnPessoa);
+                    if (e != null) texto = e;
+                    else if (!string.IsNullOrEmpty(trnPessoa) && (pe == null || pe.Assinatura == null || pe.Assinatura.Length != 128))
+                        texto = "Essa pessoa não está mais nos cadastros (aba Câmera que segue): escolha outra ou o maior rosto.";
+                    else if (pe != null)
+                    {
+                        rastreio.UsarCadastro(pe.Assinatura, pe.Nome); rastreio.SoltarAlvo(); rastreio.MudarSeguir(true);
+                        texto = "🎯 A " + c.Nome + " está seguindo " + pe.Nome + " (só esse rosto; se sair da imagem, a câmera espera voltar).";
+                    }
+                    else { if (rastreio.NomeCadastro != null) rastreio.Apagar(); rastreio.AcharMaior(); texto = "🎯 A " + c.Nome + " está seguindo o maior rosto."; }
+                }
             }
             else
             {
@@ -1865,7 +1879,7 @@ namespace MiguelAngelusCast
                         if (logo == null) Enviar(new { tipo = "treinoMsg", texto = "Cenas montadas. Para o 🏛 Logo, escolha o brasão e o logo em Ajustes › Capa e monte de novo." });
                         break;
                     }
-                case "treinoSeguir": TreinoSeguir(Sim("ligar"), Txt("cam")); break;
+                case "treinoSeguir": if (m.TryGetProperty("pessoa", out var tpv)) trnPessoa = tpv.GetString() ?? ""; TreinoSeguir(Sim("ligar"), Txt("cam")); break;
                 case "treinoLigar":
                     if (Txt("qual") == "fundo" && Sim("ligada") && !string.IsNullOrWhiteSpace(Txt("fundo"))) trnUltimoFundo = Txt("fundo");
                     mesa.TreinoLigar(Txt("qual"), Sim("ligada"), Txt("fundo")); break;

@@ -163,6 +163,14 @@ window.chrome?.webview?.addEventListener('message', ev => {
 });
 // (0.1.33) 🎯 a câmera do 👤 segue o maior rosto (Pixy pela USB, câmeras de rede por VISCA)
 let trnSeguindo = false;
-$('#trnSeguir').onclick = () => { trnSeguindo = !trnSeguindo; $('#trnSeguir').classList.toggle('on', trnSeguindo); enviar({ tipo: 'treinoSeguir', ligar: trnSeguindo, cam: $('#trnCamEu').value }); };
+$('#trnSeguir').onclick = () => { trnSeguindo = !trnSeguindo; $('#trnSeguir').classList.toggle('on', trnSeguindo); enviar({ tipo: 'treinoSeguir', ligar: trnSeguindo, cam: $('#trnCamEu').value, pessoa: $('#trnPessoa').value }); };
+// 🎯 quem seguir: os rostos cadastrados (com consentimento) da aba Câmera que segue; trocar com o Seguir ligado já passa a seguir a outra pessoa
+function trnPessoas(lista) {
+  const s = $('#trnPessoa'), atual = s.value;
+  s.innerHTML = '<option value="">o maior rosto</option>' + (lista || []).map(p => `<option value="${esc(p.id)}">${esc(p.nome)}</option>`).join('');
+  if ([...s.options].some(o => o.value === atual)) s.value = atual;
+}
+$('#trnPessoa').onchange = () => { if (trnSeguindo) enviar({ tipo: 'treinoSeguir', ligar: true, cam: $('#trnCamEu').value, pessoa: $('#trnPessoa').value }); };
+window.chrome?.webview?.addEventListener('message', ev => { if (ev.data?.tipo === 'rtPessoas') trnPessoas(ev.data.lista); });
 window.chrome?.webview?.addEventListener('message', ev => { const m = ev.data; if (m?.tipo !== 'treinoSeguir') return; trnSeguindo = !!m.ligado; $('#trnSeguir').classList.toggle('on', trnSeguindo); if (m.texto) $('#trnMsg').textContent = m.texto; });
 $('#trnFundo').onclick = () => enviar({ tipo: 'treinoLigar', qual: 'fundo', ligada: !trnFundoLigado(), fundo: trnFundoSpec() });
