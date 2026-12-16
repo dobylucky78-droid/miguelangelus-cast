@@ -255,8 +255,9 @@ namespace MiguelAngelusCast.Motor
             canoAudio = new NamedPipeServerStream(nomeCano, PipeDirection.Out, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 1 << 16);
             Interlocked.Exchange(ref audioPular, 0);
             var args = $"-hide_banner -loglevel warning -stats_period 1 -stats " +
-                       $"-f rawvideo -pix_fmt yuv420p -video_size {L}x{A} -framerate {Qps} -i pipe:0 " +
-                       $"-f f32le -ar {Som.Taxa} -ac 2 -i \\\\.\\pipe\\{nomeCano} " +
+                       // (0.1.35, item 36) folga em cada entrada, como o OBS: um soluço numa não trava a outra
+                       $"-thread_queue_size 16 -f rawvideo -pix_fmt yuv420p -video_size {L}x{A} -framerate {Qps} -i pipe:0 " +
+                       $"-thread_queue_size 1024 -f f32le -ar {Som.Taxa} -ac 2 -i \\\\.\\pipe\\{nomeCano} " +
                        $"-map 0:v -map 1:a {ArgsEscala()}{ArgsVideo(c, Cfg.Kbps)} -g {Qps * 2} -keyint_min {Qps * 2} " +
                        $"-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv " +
                        $"-c:a aac -b:a {Cfg.KbpsAudio}k -ar 48000 -bsf:v h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0,dump_extra -f mpegts -flush_packets 1 pipe:1";
@@ -460,7 +461,9 @@ namespace MiguelAngelusCast.Motor
             {
                 double alvo = n * intervalo, agora = rel.Elapsed.TotalMilliseconds;
                 if (agora < alvo) { Thread.Sleep(Math.Max(0, (int)(alvo - agora) - 1)); continue; }
-                if (agora - alvo > intervalo * 4) { long pular = (long)((agora - alvo) / intervalo) - 1; n += pular; Interlocked.Add(ref audioPular, pular * Som.Taxa / Qps); if (agora > 3000) QuadrosPerdidos += pular; }   // nos 3 s iniciais o codificador ainda está abrindo
+                // (0.1.35, item 36) atraso de até 1 s: alcança mandando o último quadro de novo, sem pular nada (o som segue inteiro);
+                // antes pulava a partir de 4 quadros (~130 ms) e pulava o som junto: cada soluço do processador virava um buraco no som
+                if (agora - alvo > 1000) { long pular = (long)((agora - alvo) / intervalo) - 1; n += pular; Interlocked.Add(ref audioPular, pular * Som.Taxa / Qps); if (agora > 3000) QuadrosPerdidos += pular; }   // nos 3 s iniciais o codificador ainda está abrindo
                 if (temQuadro) lock (trava) Buffer.BlockCopy(yuvPronto, 0, buf, 0, buf.Length);
                 try { saida.Write(buf, 0, buf.Length); QuadrosEnviados++; }
                 catch (Exception e) { if (codRodando && g == geracao) { ErroCod = "o codificador parou"; Registro.Erro("escrever no codificador", e); } break; }
@@ -497,14 +500,25 @@ namespace MiguelAngelusCast.Motor
         // lê o MPEG-TS do codificador e entrega a cada retransmissor
         void Distribuir()
         {
-            var ent = cod.StandardOutput.BaseStream; var buf = new byte[188 * 350]; int g = geracao;
+            var ent = cod.StandardOutput.BaseStream; var buf = new byte[188 * 350]; int g = geracao, sobra = 0;
             while (true)
             {
                 int n;
-                try { n = ent.Read(buf, 0, buf.Length); } catch { break; }
+                try { n = ent.Read(buf, sobra, buf.Length - sobra); } catch { break; }
                 if (n <= 0) break;
-                Retransmissor[] lista; lock (trava) { if (g != geracao) break; lista = rets.Values.ToArray(); }   // (0.1.23) sobra do codificador velho não vai para os destinos novos
-                foreach (var r in lista) r.Enviar(buf, n);
+                // (0.1.35, item 36) entrega só pacotes TS inteiros (188 bytes, começando em 0x47): o retransmissor precisa
+                // separar vídeo de som quando a rede apertar
+                int total = sobra + n, ini = 0;
+                while (ini < total && !(buf[ini] == 0x47 && (ini + 188 >= total || buf[ini + 188] == 0x47))) ini++;
+                int inteiro = ini + (total - ini) / 188 * 188;
+                if (inteiro > ini)
+                {
+                    if (ini > 0) Buffer.BlockCopy(buf, ini, buf, 0, inteiro - ini);
+                    Retransmissor[] lista; lock (trava) { if (g != geracao) break; lista = rets.Values.ToArray(); }   // (0.1.23) sobra do codificador velho não vai para os destinos novos
+                    foreach (var r in lista) r.Enviar(buf, inteiro - ini);
+                }
+                sobra = total - inteiro;
+                if (sobra > 0) Buffer.BlockCopy(buf, inteiro, buf, 0, sobra);
             }
             if (codRodando && g == geracao) { ErroCod = "o codificador fechou sozinho"; Registro.Info("codificador fechou sozinho"); Mudou?.Invoke(); }
         }
@@ -571,11 +585,52 @@ namespace MiguelAngelusCast.Motor
             public void Iniciar() { ativo = true; new Thread(Laco) { IsBackground = true, Name = "destino " + nome }.Start(); }
             public void Parar() { ativo = false; fila.CompleteAdding(); try { p?.StandardInput.Close(); } catch { } Estado = "parado"; }
 
+            // (0.1.35, item 36) quando a internet aperta, joga fora só VÍDEO (como o OBS), nunca som: com mais de ~2 s na fila,
+            // descarta os pacotes do vídeo (PID 0x100) e volta no próximo quadro-chave, quando a fila baixou. Som (0x101),
+            // tabelas (PAT/PMT) e o resto seguem. Antes a fila cheia (~1 min!) era jogada fora inteira, som junto.
+            const int PidVideo = 0x100;
+            long naFila; bool descartandoVideo; long videoDescartado;
             public void Enviar(byte[] buf, int n)
             {
                 if (!ativo || fila.IsAddingCompleted) return;
-                var c = new byte[n]; Buffer.BlockCopy(buf, 0, c, 0, n);
-                if (!fila.TryAdd(c)) { Estado = "atrasado: a internet não está dando conta"; atrasoEm = Environment.TickCount64; while (fila.TryTake(out _)) { } }   // joga fora o atraso e segue
+                long limite = (long)(t.Cfg.Kbps + t.Cfg.KbpsAudio) * 1000 / 8 * 2;   // ~2 s de transmissão
+                long agora = Interlocked.Read(ref naFila);
+                if (!descartandoVideo && agora > limite)
+                {
+                    descartandoVideo = true; videoDescartado = 0;
+                    Estado = "atrasado: a internet não está dando conta"; atrasoEm = Environment.TickCount64;
+                    Registro.Info($"destino {nome}: internet apertou ({agora / 1024} KB na fila), descartando vídeo até aliviar; o som segue");
+                }
+                byte[] c;
+                if (descartandoVideo) { c = SemVideo(buf, n, agora < limite / 4); atrasoEm = Environment.TickCount64; }
+                else { c = new byte[n]; Buffer.BlockCopy(buf, 0, c, 0, n); }
+                if (c.Length == 0) return;
+                // último recurso (só som e ainda assim cheia): tira o mais antigo
+                while (!fila.TryAdd(c)) { if (fila.TryTake(out var velho)) Interlocked.Add(ref naFila, -velho.Length); else return; }
+                Interlocked.Add(ref naFila, c.Length);
+            }
+
+            byte[] SemVideo(byte[] buf, int n, bool podeVoltar)
+            {
+                var r = new byte[n]; int k = 0;
+                for (int i = 0; i + 188 <= n; i += 188)
+                {
+                    int pid = ((buf[i + 1] & 0x1F) << 8) | buf[i + 2];
+                    if (pid == PidVideo && descartandoVideo)
+                    {
+                        // início de quadro-chave: payload_unit_start + campo de adaptação com random_access_indicator
+                        bool chave = (buf[i + 1] & 0x40) != 0 && (buf[i + 3] & 0x20) != 0 && buf[i + 4] > 0 && (buf[i + 5] & 0x40) != 0;
+                        if (chave && podeVoltar)
+                        {
+                            descartandoVideo = false;
+                            Registro.Info($"destino {nome}: internet aliviou, vídeo de volta (descartados {videoDescartado * 188 / 1024} KB de vídeo, nenhum de som)");
+                        }
+                        else { videoDescartado++; continue; }
+                    }
+                    Buffer.BlockCopy(buf, i, r, k, 188); k += 188;
+                }
+                if (k < n) Array.Resize(ref r, k);
+                return r;
             }
 
             void Laco()
@@ -593,6 +648,7 @@ namespace MiguelAngelusCast.Motor
                         while (ativo && !p.HasExited)
                         {
                             if (!fila.TryTake(out var c, 500)) continue;
+                            Interlocked.Add(ref naFila, -c.Length);
                             ent.Write(c, 0, c.Length);
                             bytes += c.Length;
                             if (relKbps.ElapsedMilliseconds >= 2000)
@@ -612,6 +668,7 @@ namespace MiguelAngelusCast.Motor
                     try { if (!p.HasExited) p.Kill(); } catch { }
                     for (int i = 0; i < 30 && ativo; i++) Thread.Sleep(100);
                     while (fila.TryTake(out _)) { }
+                    Interlocked.Exchange(ref naFila, 0); descartandoVideo = false;
                 }
                 try { if (p != null && !p.WaitForExit(5000)) p.Kill(); } catch { }
             }

@@ -526,8 +526,25 @@ namespace MiguelAngelusCast.Motor
             int n = quadros * 2;
             lock (trava)
             {
-                int max = Taxa * 2 * 250 / 1000;                      // mais de 250 ms guardados: o relógio da placa corre na frente
-                if (qtd > max) { int jogar = qtd - Colchao; jogar -= jogar % 2; ini = (ini + jogar) % anel.Length; qtd -= jogar; descartes++; Registro.Info("som: a entrada adiantou, descartei " + jogar / 96 + " ms (descarte nº " + descartes + ")"); }
+                // (0.1.35, item 36) mais de 400 ms guardados (antes 250): o relógio da placa correu na frente e a correção suave
+                // (±0,5%) não deu conta. Volta para 120 ms (o alvo da correção; antes 60, que logo faltava) e emenda com 5 ms de
+                // transição (o fim do trecho jogado fora vai sumindo enquanto o novo entra), para não estalar.
+                int max = Taxa * 2 * 400 / 1000;
+                if (qtd > max)
+                {
+                    int alvo = Taxa * 2 * 120 / 1000;
+                    int jogar = qtd - alvo; jogar -= jogar % 2;
+                    int fade = Math.Min(Taxa * 2 * 5 / 1000, alvo); fade -= fade % 2;
+                    int novo = (ini + jogar) % anel.Length;
+                    for (int i = 0; i < fade; i++)
+                    {
+                        float k = (i / 2 + 1f) / (fade / 2 + 1f);
+                        int pn = (novo + i) % anel.Length, pv = (ini + i) % anel.Length;
+                        anel[pn] = anel[pv] * (1f - k) + anel[pn] * k;
+                    }
+                    ini = novo; qtd -= jogar; descartes++;
+                    Registro.Info("som: a entrada adiantou, descartei " + jogar / 96 + " ms com transição (descarte nº " + descartes + ")");
+                }
                 if (enchendo && qtd < Colchao + n) { Array.Clear(dst, 0, n); return; }
                 enchendo = false;
                 int tem = Math.Min(n, qtd); tem -= tem % 2;

@@ -32,6 +32,8 @@ namespace MiguelAngelusCast.Motor
 
         // (0.1.33) a câmera que segue (Pixy) olha o mesmo quadro que a cena recebe: sem abrir a câmera duas vezes
         static readonly ConcurrentDictionary<string, FonteWebcam> vivas = new ConcurrentDictionary<string, FonteWebcam>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>(0.1.35) tamanho pedido à câmera USB ("1280x720" ou "1920x1080"); vem de saida.json → webcamResolucao.</summary>
+        public static string Resolucao = "1280x720";
         public static FonteWebcam Viva(string nome) => string.IsNullOrEmpty(nome) ? null : vivas.TryGetValue(nome, out var f) ? f : null;
 
         public FonteWebcam(string nome, int l, int a, int qps)
@@ -86,7 +88,9 @@ namespace MiguelAngelusCast.Motor
         bool Rodar(bool comTamanho)
         {
             var esc = nome.Replace("\"", "");
-            var entrada = comTamanho ? $"-video_size 1920x1080 -framerate 30 " : "";
+            // (0.1.35) pede 1280×720 à câmera: o canto 👤 e o "Só eu" no Meet não precisam de 1080p, e a decodificação
+            // do MJPEG em 1080p pesava ~11% do i7 4ª geração no teste de 15/12
+            var entrada = comTamanho ? $"-video_size {Resolucao} -framerate 30 " : "";
             var vf = $"fps={qps},scale={L}:{A}:force_original_aspect_ratio=decrease,pad={L}:{A}:(ow-iw)/2:(oh-ih)/2,format=bgra";
             var args = $"-hide_banner -nostats -loglevel error -f dshow -rtbufsize 64M {entrada}-i video=\"{esc}\" -an -vf \"{vf}\" -f rawvideo -";
             Process p = null; bool chegou = false;
@@ -116,7 +120,7 @@ namespace MiguelAngelusCast.Motor
                         var velho = pronta; pronta = buf; seqPronta++;
                         buf = velho != null && velho.Length == tam ? velho : new byte[tam];
                     }
-                    if (!chegou) { chegou = true; Estado = "ok"; Registro.Info("webcam aberta: " + nome + (comTamanho ? " (1920×1080)" : "")); }
+                    if (!chegou) { chegou = true; Estado = "ok"; Registro.Info("webcam aberta: " + nome + (comTamanho ? " (" + Resolucao.Replace('x', '×') + ")" : "")); }
                 }
                 if (chegou && !parar && Pedida(10000)) Registro.Info("webcam parou: " + nome + (erro != null ? " — " + erro : ""));
                 else if (!chegou && erro != null) Registro.Info("webcam não abriu: " + nome + " — " + erro);

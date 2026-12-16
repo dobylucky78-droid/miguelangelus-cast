@@ -106,6 +106,7 @@ namespace MiguelAngelusCast
                 };
                 saida.Configurar(mesa.Cfg.Largura, mesa.Cfg.Altura, mesa.Cfg.Qps);
                 mesa.QuadroDeSaida += saida.Receber;
+                Resize += (s2, e2) => mesa.TelaOculta = WindowState == FormWindowState.Minimized;   // (0.1.35)
                 saida.Som = som; som.Aplicar();
                 fone = new Fone(som); Celular.Som = som;
                 mesaSom.Mudou += () => { if (somCfgPendente) return; somCfgPendente = true; Na(() => { somCfgPendente = false; EnviarSomCfg(false); }); };

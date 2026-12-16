@@ -85,6 +85,7 @@ namespace MiguelAngelusCast.Motor
         public int Altura { get; set; } = 1080;
         public int Qps { get; set; } = 30;
         public bool Miniaturas { get; set; } = true;       // (0.1.9) miniatura ao vivo em cada botão de cena (Ajustes › Aparência)
+        public string WebcamResolucao { get; set; } = "1280x720";   // (0.1.35) tamanho pedido à câmera USB (1280x720 | 1920x1080)
     }
 
     public sealed class Mesa : IDisposable
@@ -110,6 +111,7 @@ namespace MiguelAngelusCast.Motor
         public const int MiniL = 192, MiniA = 108, MiniMax = 40;
         int proxMini;
         public void DefinirMiniaturas(bool on) => Fazer(() => { Cfg.Miniaturas = on; Salvar(); Avisar(); });
+        public volatile bool TelaOculta;                    // (0.1.35) a janela do Cast está minimizada
         public event Action<long> MonitoresProntos;          // nº do quadro
         public event Action<string> EstadoMudou;             // JSON do estado
         public event Action<Imagem> QuadroDeSaida;           // para gravação/transmissão (etapa 2)
@@ -120,6 +122,7 @@ namespace MiguelAngelusCast.Motor
         public Mesa()
         {
             Cfg = Carregar();
+            FonteWebcam.Resolucao = Cfg.WebcamResolucao == "1920x1080" ? "1920x1080" : "1280x720";
             laco = new Thread(Rodar) { IsBackground = true, Name = "mesa", Priority = ThreadPriority.AboveNormal };
         }
 
@@ -638,7 +641,9 @@ namespace MiguelAngelusCast.Motor
                     QuadroDeSaida?.Invoke(pg);
 
                     // monitores a cada 2 quadros (15 q/s bastam para a tela)
-                    if (n % 2 == 0 && Monitores != IntPtr.Zero)
+                    // (0.1.35) janela principal minimizada: não desenha prévia nem miniaturas (no teste do Meet de 15/12 a tela pesava ~24%)
+                    if (TelaOculta) { }
+                    else if (n % 2 == 0 && Monitores != IntPtr.Zero)
                     {
                         var pv = Desenhar(Cfg.Preview);
                         Desenho.Monitor(pv, (byte*)Monitores, ML, MA);
