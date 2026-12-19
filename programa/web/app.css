@@ -549,3 +549,28 @@ dialog.banco{width:min(980px,94vw)}
 .trn-j{display:flex;align-items:center;gap:6px;font-size:13px}
 .trn-j .trn-nome{width:130px;padding:2px 6px}
 .trn-j .dica{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* (0.1.36) 🎙 Podcast */
+.pod-topo{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px}
+.pod-topo .prim{min-height:44px;font-size:16px}
+.pod-grv{display:flex;align-items:center;gap:4px;font-size:13px}
+.pod-rel{margin-left:auto;font-size:15px}
+.pod-linha{display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap}
+.pod-lista{display:flex;flex-direction:column;gap:4px;margin:4px 0}
+.pod-pessoa,.pod-item{display:flex;align-items:center;gap:5px}
+.pod-pessoa .pod-nome{flex:1.2;min-width:0}.pod-pessoa .pod-funcao{flex:1;min-width:0}.pod-pessoa .pod-cam{flex:1.4;min-width:0}
+.pod-item .pod-tit{flex:1;min-width:0}.pod-item .pod-min{width:58px}
+.pod-num{width:20px;text-align:center;color:var(--su);font-size:12px}
+.pod-pautavivo{display:flex;flex-direction:column;gap:4px;max-height:300px;overflow:auto}
+.pod-pv{display:flex;align-items:center;gap:8px;text-align:left;min-height:38px;background:var(--pn2);border:2px solid var(--bd)}
+.pod-pv .pod-pvt{flex:1}
+.pod-pv.feito{opacity:.55}
+.pod-pv.agora{border-color:var(--ac);background:var(--acx)}
+.pod-pvm{font-variant-numeric:tabular-nums;color:var(--su)}
+.pod-pv.agora .pod-pvm{color:var(--tx);font-weight:600}
+.pod-pvm.passou{color:var(--vivo)!important}
+#podSalvar.on{border-color:var(--av);color:var(--av)}
+/* (0.1.36) 📺 tela "No ar" docada nas abas Treinamento e Podcast; o painel da esquerda fica preso ao rolar */
+.pn-fixo{position:sticky;top:72px;max-height:calc(100vh - 86px);overflow:auto}
+.doca{margin-top:12px;width:100%;min-width:220px;max-width:100%;resize:horizontal;overflow:hidden;border:2px solid var(--vivo);border-radius:8px;background:#000;position:relative}
+.doca-rot{position:absolute;right:8px;top:6px;font-size:11px;font-weight:700;letter-spacing:.04em;color:#fff;background:rgba(0,0,0,.55);padding:2px 7px;border-radius:4px;pointer-events:none}
+.doca canvas.doca-pg{display:block;width:100%;height:auto;aspect-ratio:16/9}

@@ -74,6 +74,7 @@
       <button class="navb" data-tela="rastreio">Câmera que segue</button>
       <button class="navb" data-tela="roteiro">Roteiro</button>
       <button class="navb" data-tela="treino" title="Treinamento online pelo Google Meet: cenas de cada programa, eu no canto e o celular">🎓 Treinamento</button>
+      <button class="navb" data-tela="podcast" title="Podcast e entrevistas: cenas próprias, nomes na tela, pauta com cronômetro, abertura e encerramento">🎙 Podcast</button>
       <button class="navb" data-tela="cortes" title="Homilia em pé, transcrição e cortes para o Instagram">✂ Cortes</button>
       <button class="navb" data-tela="ajustes">Ajustes</button>
     </nav>
@@ -492,7 +493,7 @@
     <!-- ================= (0.1.33) 🎓 TREINAMENTO ONLINE ================= -->
     <section data-tela="treino" hidden>
       <div class="trn-grade">
-        <div class="pn">
+        <div class="pn pn-fixo">
           <div class="rot"><span>No ar no treinamento</span><span class="dica" id="trnNoAr"></span></div>
           <div id="trnCenas" class="trn-cenas"><div class="dica">Monte as cenas ao lado (passo 4).</div></div>
           <div class="trn-liga">
@@ -504,6 +505,7 @@
             <button id="trnSelo" class="trn-tg" title="Selo do MiguelAngelus Cast no alto à direita, em todas as cenas do treinamento">🏷 Selo do Cast</button>
             <button id="trnSaida" class="trn-tg" title="Abre o que está no ar numa janela limpa. No Meet: Apresentar › Uma janela › MiguelAngelus Cast — Saída">🖥 Janela de saída</button>
           </div>
+          <div class="doca" data-doca="treino" title="Puxe o canto de baixo à direita para mudar o tamanho"><div class="doca-rot">📺 No ar</div><canvas class="doca-pg" width="640" height="360"></canvas></div>
           <div class="dica" style="margin-top:8px">Clique numa cena para pôr no ar (corte seco). No Google Meet, compartilhe a janela <b>MiguelAngelus Cast — Saída</b>. Para ajustar o tamanho ou o lugar do 👤 e do 📱, abra as camadas da cena no Ao vivo (grupo 🎓 Treinamento).</div>
         </div>
         <div class="pn">
@@ -529,6 +531,51 @@
           <div id="trnJanelas" class="trn-janelas"></div>
           <button id="trnMontar" class="prim" style="margin-top:8px;width:100%">🎓 Montar as cenas do treinamento</button>
           <div class="dica" id="trnMsg"></div>
+        </div>
+      </div>
+    </section>
+    <section data-tela="podcast" hidden>
+      <div class="trn-grade">
+        <div class="pn pn-fixo">
+          <div class="rot"><span>🎙 No ar no podcast</span><span class="dica" id="podNoAr"></span></div>
+          <div class="pod-topo">
+            <button id="podComecar" class="prim" title="Zera o cronômetro, põe o 1º assunto e coloca a vinheta (ou a abertura) no ar">▶ Começar o episódio</button>
+            <label class="pod-grv"><input type="checkbox" id="podGravarJunto" checked> ⏺ gravar junto</label>
+            <button id="podEncerrar" title="Esconde o assunto e põe o encerramento no ar (a gravação para no ● Gravar lá em cima)">⏹ Encerramento</button>
+            <span class="pod-rel">⏱ Episódio: <b id="podRelEp">não começou</b></span>
+          </div>
+          <div id="podCenas" class="trn-cenas"><div class="dica">Preencha ao lado e clique em <b>🎙 Montar as cenas</b>.</div></div>
+          <div class="trn-liga">
+            <button id="podTg_nomes" class="trn-tg" title="O nome e a função de cada pessoa, embaixo">🏷 Nomes na tela</button>
+            <button id="podTg_assunto" class="trn-tg" title="O assunto da pauta que está correndo, em cima">💬 Assunto na tela</button>
+            <button id="podTg_logo" class="trn-tg" title="Brasão e logo da Pascom (os da capa)">🏛 Logo</button>
+            <button id="podSaida" class="trn-tg" title="O que está no ar numa janela limpa (para o Meet ou outro monitor)">🖥 Janela de saída</button>
+          </div>
+          <div class="doca" data-doca="podcast" title="Puxe o canto de baixo à direita para mudar o tamanho"><div class="doca-rot">📺 No ar</div><canvas class="doca-pg" width="640" height="360"></canvas></div>
+          <div class="rot" style="margin-top:14px"><span>📝 Pauta</span>
+            <span><button id="podAnt" class="peq" title="Assunto anterior">◀</button> <button id="podProx" class="peq" title="Próximo assunto">Próximo ▶</button> <button id="podEsconder" class="peq" title="Tira o assunto da tela">Esconder</button></span></div>
+          <div id="podPautaVivo" class="pod-pautavivo"></div>
+          <div class="dica" style="margin-top:8px">Clique numa cena para pôr no ar (com a transição escolhida no Ao vivo). As cenas também ficam no Ao vivo, no grupo 🎙 Podcast, onde dá para ajustar as camadas.</div>
+        </div>
+        <div class="pn pod-prep">
+          <div class="rot"><span>Preparar</span><button id="podAtualizar" class="peq" title="Ver de novo as câmeras">↻</button></div>
+          <div class="c2"><b>1.</b> O programa</div>
+          <div class="pod-linha"><input id="podPrograma" placeholder="Nome do podcast (ex.: Podcast da Pascom)" style="flex:2"><input id="podCor" type="color" value="#14213d" title="Cor do programa (telas, nomes e assunto)"></div>
+          <input id="podEpisodio" placeholder="Episódio (ex.: Ep. 3 — O Advento em família)" style="width:100%;margin-top:4px">
+          <div class="pod-linha dica">Fundo das telas: <span id="pod_fundo" data-caminho="">(nenhum)</span> <button id="podEsc_fundo" class="peq">Escolher…</button><button id="podTira_fundo" class="peq">✕</button></div>
+          <div class="c2" style="margin-top:10px"><b>2.</b> Quem participa (até 4)</div>
+          <div id="podPessoas" class="pod-lista"></div>
+          <button id="podMaisPessoa" class="peq">＋ Pessoa</button>
+          <div class="c2" style="margin-top:10px"><b>3.</b> Pauta do episódio <span class="dica" id="podPautaTotal"></span></div>
+          <div id="podPauta" class="pod-lista"></div>
+          <button id="podMaisAssunto" class="peq">＋ Assunto</button>
+          <div class="c2" style="margin-top:10px"><b>4.</b> Abertura e encerramento</div>
+          <div class="pod-linha dica">Vinheta de abertura (vídeo com música): <span id="pod_videoAbertura" data-caminho="">(nenhum)</span> <button id="podEsc_videoAbertura" class="peq">Escolher…</button><button id="podTira_videoAbertura" class="peq">✕</button></div>
+          <input id="podDespedida" placeholder="Despedida (ex.: Obrigado por ouvir!)" style="width:100%;margin-top:4px">
+          <input id="podProximo" placeholder="Próximo episódio (ex.: Sexta que vem, 20h)" style="width:100%;margin-top:4px">
+          <div class="pod-linha dica">Vinheta de encerramento: <span id="pod_videoEncerramento" data-caminho="">(nenhum)</span> <button id="podEsc_videoEncerramento" class="peq">Escolher…</button><button id="podTira_videoEncerramento" class="peq">✕</button></div>
+          <div class="pod-linha" style="margin-top:10px"><button id="podSalvar" title="Guarda e já redesenha as telas, os nomes e o assunto">💾 Salvar</button><button id="podMontar" class="prim" style="flex:1">🎙 Montar as cenas do podcast</button></div>
+          <div class="dica" id="podMsg"></div>
         </div>
       </div>
     </section>
@@ -776,7 +823,7 @@
         <div class="capagrade">
           <div class="pn capacfg">
             <div class="rot"><span>Tipo de transmissão</span></div>
-            <div class="linha" id="cpTipos"><button data-tipo="missa">⛪ Missa</button><button data-tipo="evento">🎭 Evento</button></div>
+            <div class="linha" id="cpTipos"><button data-tipo="missa">⛪ Missa</button><button data-tipo="evento">🎭 Evento</button><button data-tipo="treinamento">🎓 Treinamento</button><button data-tipo="podcast">🎙 Podcast</button></div>
             <div class="dica" id="cpTipoInfo" style="margin-top:4px"></div>
             <label class="c2" id="cpTemaRot" style="margin-bottom:10px">Desenho do fundo Tema<select id="cpTema"><option value="">pela data</option><option value="natal">Natal (estrela e presépio)</option><option value="advento">Advento</option><option value="quaresma">Quaresma / Via Sacra</option><option value="pascoa">Páscoa</option><option value="pentecostes">Pentecostes</option><option value="maria">Nossa Senhora</option><option value="jose">São José</option><option value="eucaristia">Eucaristia</option><option value="comum">Tempo Comum</option></select></label>
             <div class="rot"><span>Modelo</span><button class="peq" id="cpSugerir" title="Combinações de modelo, fundo, letras e enfeites que combinam, com os seus textos e imagens">🎲 Sugestões</button></div>
@@ -1173,6 +1220,7 @@
   <script src="camcena.js"></script>
   <script src="cortes.js"></script>
   <script src="treino.js"></script>
+  <script src="podcast.js"></script>
 <script src="cowabunga.js"></script>
 <script src="viasacra.js"></script>
 </body>

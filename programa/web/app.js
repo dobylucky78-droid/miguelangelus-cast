@@ -81,7 +81,7 @@ if (NO_APP) {
   window.chrome.webview.addEventListener('message', e => {
     const m = e.data;
     if (m.tipo === 'quadro') desenharMonitores();
-    else if (m.tipo === 'estado') { Object.assign(E, m); renderCenas(); renderEfeitos(); if (typeof camadasEstado === 'function') camadasEstado(); if (typeof trnEstado === 'function') trnEstado(); if (typeof renderRoVivo === 'function') { renderRoVivo(); if (!document.activeElement?.closest('#roLista')) renderRoLista(); } }
+    else if (m.tipo === 'estado') { Object.assign(E, m); renderCenas(); renderEfeitos(); if (typeof camadasEstado === 'function') camadasEstado(); if (typeof trnEstado === 'function') trnEstado(); if (typeof podEstado === 'function') podEstado(); if (typeof renderRoVivo === 'function') { renderRoVivo(); if (!document.activeElement?.closest('#roLista')) renderRoLista(); } }
     else if (m.tipo === 'numeros') $('#numeros').textContent = `Saída ${E.saida || ''} · ${String(m.qps).replace('.', ',')} q/s · ${String(m.ms).replace('.', ',')} ms por quadro${m.atrasos ? ' · ' + m.atrasos + ' atrasos' : ''} · som: ${m.faltas || m.descartes ? `${m.faltas || 0} ${m.faltas === 1 ? 'falta' : 'faltas'} · ${m.descartes || 0} ${m.descartes === 1 ? 'descarte' : 'descartes'}` : 'sem falhas'}`;
     else if (m.tipo === 'versao') { $('#versao').textContent = 'versão ' + m.versao; $('#splashVersao').textContent = 'Versão ' + m.versao; $('#sobreVersao').textContent = 'versão ' + m.versao; }
     else if (m.tipo === 'fontesNdi') { preencherNdi(m.lista, m.erro); if (typeof cmNdi === 'function') cmNdi(m.lista, m.erro); }
@@ -133,11 +133,21 @@ if (NO_APP) {
   enviar({ tipo: 'pronto' }); enviar({ tipo: 'rotPedir' }); enviar({ tipo: 'camPedir' }); enviar({ tipo: 'rtPessoas' });
 }
 
+// (0.1.36) 📺 tela "No ar" docada: o tamanho de cada aba fica guardado (puxador no canto)
+const docasPg = $$('canvas.doca-pg');
+$$('.doca').forEach(d => {
+  const k = 'doca-' + d.dataset.doca;
+  try { const l = +localStorage.getItem(k); if (l > 0) d.style.width = l + 'px'; } catch (_) {}
+  let t; new ResizeObserver(() => { clearTimeout(t); t = setTimeout(() => { if (d.offsetParent) try { localStorage.setItem(k, Math.round(d.getBoundingClientRect().width)); } catch (_) {} }, 300); }).observe(d);
+});
 function desenharMonitores() {
   if (!mon) return;
   const n = mon.l * mon.a * 4;
   ctxPv.putImageData(new ImageData(new Uint8ClampedArray(mon.buf, 0, n), mon.l, mon.a), 0, 0);
-  ctxPg.putImageData(new ImageData(new Uint8ClampedArray(mon.buf, n, n), mon.l, mon.a), 0, 0);
+  const imgPg = new ImageData(new Uint8ClampedArray(mon.buf, n, n), mon.l, mon.a);
+  ctxPg.putImageData(imgPg, 0, 0);
+  // (0.1.36) 📺 a tela "No ar" docada nas abas 🎓 Treinamento e 🎙 Podcast (só a que está à vista)
+  for (const cv of docasPg) if (cv.offsetParent) (cv._ctx ||= cv.getContext('2d')).putImageData(imgPg, 0, 0);
   if (E.miniaturas && ++mon.vez % 3 === 0) desenharMinis();      // miniaturas: 5 vezes por segundo bastam
 }
 // (0.1.9) miniatura ao vivo em cada cena (backlog 2.1): o programa escreve, depois dos monitores, uma por cena
@@ -167,7 +177,8 @@ const ARR = { id: null, ativo: false, pos: -1, pendente: false, suprimir: false,
 // uma numa posição, ficavam difíceis de achar). O grupo se fecha com um clique no título; a ordem e as teclas 1 a 9
 // continuam as da lista inteira. Fica só neste computador (localStorage).
 function grupoDaCena(c) {
-  if ((c.id || '').startsWith('trn-')) return '🎓 Treinamento';     // (0.1.33) cenas da aba 🎓 Treinamento
+  if ((c.id || '').startsWith('trn-')) return '🎓 Treinamento';
+  if ((c.id || '').startsWith('pod-')) return '🎙 Podcast';         // (0.1.36) cenas da aba 🎙 Podcast     // (0.1.33) cenas da aba 🎓 Treinamento
   const f = c.fonte || '';
   if (f.startsWith('ndi:')) {
     const n = f.slice(4);
@@ -1185,15 +1196,18 @@ function renderCapa(m) {
   if (foco !== $('#cpQuando')) $('#cpQuando').value = (c.Quando || '').slice(0, 16);
   $('#cpQuandoMi').textContent = c.SeguirMiguel ? '· pela agenda do MiguelAngelus, quando ele estiver na rede' : '';
   // (0.1.32) MAT-0054: Missa ou Evento (Auto de Natal, show, palestra…)
-  const ev = c.Tipo === 'evento';
-  $$('#cpTipos [data-tipo]').forEach(b => b.classList.toggle('ligado', b.dataset.tipo === (ev ? 'evento' : 'missa')));
-  $('#cpTipoInfo').textContent = ev ? 'Evento: sem o nome e a cor do calendário; "Apresentação" no lugar de "Celebrante"; a agenda do MiguelAngelus não mexe na data. Depois do evento, volte para Missa.' : 'Missa: nome e cor da celebração saem do calendário.';
-  $('#cpTemaRot').hidden = !ev;
+  // (0.1.36) mais dois tipos, que funcionam como um evento: 🎓 Treinamento e 🎙 Podcast
+  const tipo = ['evento', 'treinamento', 'podcast'].includes(c.Tipo) ? c.Tipo : 'missa', ev = tipo !== 'missa', trn = tipo === 'treinamento', pod = tipo === 'podcast';
+  $$('#cpTipos [data-tipo]').forEach(b => b.classList.toggle('ligado', b.dataset.tipo === tipo));
+  $('#cpTipoInfo').textContent = trn ? 'Treinamento: "Treinamento ao vivo", o desenho do capelo com o livro, "Com" no lugar de "Celebrante", verde (dá para trocar a cor). O que vai ser ensinado vai em "Celebração". Depois, volte para Missa.'
+    : pod ? 'Podcast: "Podcast ao vivo", o desenho do microfone, "Apresentação" no lugar de "Celebrante", roxo (dá para trocar a cor). O episódio vai em "Celebração" e o próximo, em "Próxima". Depois, volte para Missa.'
+    : ev ? 'Evento: sem o nome e a cor do calendário; "Apresentação" no lugar de "Celebrante"; a agenda do MiguelAngelus não mexe na data. Depois do evento, volte para Missa.' : 'Missa: nome e cor da celebração saem do calendário.';
+  $('#cpTemaRot').hidden = tipo !== 'evento';
   if (foco !== $('#cpTema')) $('#cpTema').value = c.Tema || '';
-  $('#cpCelebranteRot').textContent = ev ? 'Apresentação' : 'Celebrante';
-  $('#cpCelebrante').placeholder = ev ? 'Grupo de teatro, catequese…' : 'Padre …';
-  $('#cpCelAuto').textContent = ev ? '· opcional (ex.: o nome da paróquia)' : '· do calendário: ' + m.celebracaoAuto;
-  $('#cpCelebracao').placeholder = ev ? 'vazio = não aparece' : m.celebracaoAuto;
+  $('#cpCelebranteRot').textContent = trn ? 'Com' : ev ? 'Apresentação' : 'Celebrante';
+  $('#cpCelebrante').placeholder = trn ? 'Quem ensina (ex.: Marcio, da Pascom)' : pod ? 'Quem apresenta (ex.: Pe. … e Pascom)' : ev ? 'Grupo de teatro, catequese…' : 'Padre …';
+  $('#cpCelAuto').textContent = trn ? '· o assunto (ex.: Como usar o MiguelAngelus)' : pod ? '· o episódio (ex.: Ep. 3 — O Advento em família)' : ev ? '· opcional (ex.: o nome da paróquia)' : '· do calendário: ' + m.celebracaoAuto;
+  $('#cpCelebracao').placeholder = trn ? 'Como usar o MiguelAngelus' : pod ? 'Ep. 1 — …' : ev ? 'vazio = não aparece' : m.celebracaoAuto;
   // (0.1.17) modelos, fundos, letras, enfeites, cor da paróquia, marcas e estilos
   $('#cpModelos').innerHTML = (m.modelos || []).map(x => `<button data-mod="${x.id}" class="${x.id === c.Modelo ? 'ligado' : ''}">${esc(x.nome)}</button>`).join('');
   $('#cpFundos').innerHTML = (m.fundos || []).map(x => `<button data-fundo="${x.id}" class="${x.id === (c.Fundo || 'padrao') ? 'ligado' : ''}">${esc(x.nome)}</button>`).join('');
@@ -1243,7 +1257,10 @@ $('#cpTipos').addEventListener('click', e => {
   const b = e.target.closest('[data-tipo]'); if (!b) return;
   capaMudar(c => {
     c.Tipo = b.dataset.tipo;
-    if (c.Tipo === 'evento') { if (!c.Titulo || c.Titulo === 'Santa Missa') c.Titulo = ''; if (!c.Tema) c.Tema = 'natal'; c.Proxima = ''; c.Celebracao = ''; if (c.Fundo === 'padrao') c.Fundo = 'tema'; }
+    const titulosPadrao = ['', 'Santa Missa', 'Treinamento', 'Podcast', 'Transmissão especial'];
+    if (c.Tipo === 'evento') { if (titulosPadrao.includes(c.Titulo || '')) c.Titulo = ''; if (!c.Tema) c.Tema = 'natal'; c.Proxima = ''; c.Celebracao = ''; if (c.Fundo === 'padrao') c.Fundo = 'tema'; }
+    // (0.1.36) Treinamento e Podcast: o título fica o padrão do tipo; o fundo Tema (do calendário) vira Degradê
+    else if (c.Tipo === 'treinamento' || c.Tipo === 'podcast') { if (titulosPadrao.includes(c.Titulo || '')) c.Titulo = ''; c.Proxima = ''; c.Celebracao = ''; c.Cor = ''; if (c.Fundo === 'tema') c.Fundo = 'degrade'; }
     else if (!c.Titulo) c.Titulo = 'Santa Missa';
   });
 });

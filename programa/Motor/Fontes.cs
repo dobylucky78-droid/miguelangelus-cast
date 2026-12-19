@@ -44,6 +44,7 @@ namespace MiguelAngelusCast.Motor
             if (spec.StartsWith("web:")) return new FonteNavegador(spec);
             if (spec.StartsWith("webcam:")) return new FonteWebcam(spec.Substring(7), 1920, 1080, 30);
             if (spec.StartsWith("estacao:")) return new FonteEstacao(spec.Substring(8));   // (0.1.33) Via Sacra
+            if (spec.StartsWith("podcast:")) return new FontePodcast(spec.Substring(8));   // (0.1.36) 🎙 Podcast
             return new FonteBarras();
         }
     }

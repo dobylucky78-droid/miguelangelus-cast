@@ -171,6 +171,7 @@ namespace MiguelAngelusCast
         }
 
         bool vsLigado;   // (0.1.33) já avisa a tela quando a estação da Via Sacra muda
+        bool podLigado;  // (0.1.36) já avisa a tela quando o 🎙 Podcast muda
         void Na(Action a)
         {
             if (IsDisposed || !IsHandleCreated) return;
@@ -184,7 +185,7 @@ namespace MiguelAngelusCast
         static string DescricaoLive(CapaCfg c)
         {
             var l = new System.Collections.Generic.List<string> { Capa.CelebracaoUsada(c), Capa.DataLonga(c.Quando) + ", " + Capa.Hora(c.Quando) }; l.RemoveAll(s => s == "");
-            if (!string.IsNullOrWhiteSpace(c.Celebrante)) l.Add((Capa.Evento(c) ? "Apresentação: " : "Celebrante: ") + c.Celebrante.Trim());
+            if (!string.IsNullOrWhiteSpace(c.Celebrante)) l.Add(Capa.RotuloPessoa(c) + ": " + c.Celebrante.Trim());
             if (!string.IsNullOrWhiteSpace(Miguel.Paroquia)) l.Add(Miguel.Paroquia);
             return string.Join("\n", l);
         }
@@ -1197,9 +1198,54 @@ namespace MiguelAngelusCast
                     // (0.1.33) MAT-0054: Via Sacra e banco de imagens (o banco sincroniza com a nuvem da paróquia ao abrir)
                     if (!vsLigado) { vsLigado = true; ViaSacra.Mudou += () => Na(() => Enviar(ViaSacra.Info())); }
                     Enviar(ViaSacra.Info()); Enviar(Banco.Info());
+                    if (!podLigado) { podLigado = true; Podcast.Mudou += () => Na(() => Enviar(Podcast.Info())); }
+                    Enviar(Podcast.Info());
                     if (Nuvem.Conectado) Nuvem.BancoNuvem.Sincronizar(_ => Na(() => Enviar(Banco.Info())));
                     break;
-                // ---------- (0.1.33) Via Sacra ----------
+                // ---------- (0.1.36) 🎙 Podcast ----------
+                case "podcastPedir": Enviar(Podcast.Info()); break;
+                case "podcastSalvar":
+                case "podcastMontar":
+                    {
+                        var opc = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                        if (m.TryGetProperty("cfg", out var pcj) && pcj.ValueKind == JsonValueKind.Object) Podcast.Definir(JsonSerializer.Deserialize<PodcastCfg>(pcj.GetRawText(), opc));
+                        if (Txt("tipo") == "podcastMontar")
+                        {
+                            string logo = null;
+                            try { logo = TreinoArte.Logo(Capa.Cfg.UsarMarca1 ? Capa.Cfg.Marca1 : null, Capa.Cfg.UsarMarca2 ? Capa.Cfg.Marca2 : null); } catch (Exception ex) { Registro.Erro("logo do podcast", ex); }
+                            mesa.PodcastMontar(Podcast.Cfg, logo);
+                            Enviar(new { tipo = "podcastMsg", texto = "Cenas montadas no grupo 🎙 Podcast." + (logo == null ? " Para o 🏛 Logo, escolha o brasão e o logo em Ajustes › Capa e monte de novo." : "") });
+                        }
+                        break;
+                    }
+                case "podcastLigar": Podcast.Ligar(Txt("qual"), Sim("ligada")); mesa.PodcastLigar(Txt("qual"), Sim("ligada")); break;
+                case "podcastPauta":
+                    switch (Txt("acao"))
+                    {
+                        case "proximo": Podcast.Proximo(); break;
+                        case "anterior": Podcast.Anterior(); break;
+                        case "ir": Podcast.Ir(Num("n", -1)); break;
+                    }
+                    break;
+                case "podcastComecar":
+                    Podcast.Comecar();
+                    if (Sim("gravar") && !saida.Gravando) Aviso(saida.Gravar(true));
+                    mesa.Direto(mesa.CenaPara("pod-vinheta") != null ? "pod-vinheta" : "pod-abertura");
+                    break;
+                case "podcastEncerrar": Podcast.Encerrar(); mesa.Direto("pod-fim"); break;
+                case "podEscolher":
+                    {
+                        var video = Txt("para") is "videoAbertura" or "videoEncerramento";
+                        using var dlg = new OpenFileDialog { Title = video ? "Vinheta (vídeo com música)" : "Imagem de fundo das telas do podcast",
+                            Filter = video ? "Vídeos|*.mp4;*.mov;*.mkv;*.avi;*.wmv;*.webm;*.m4v" : "Imagens|*.png;*.jpg;*.jpeg;*.bmp" };
+                        if (dlg.ShowDialog(this) == DialogResult.OK)
+                        {
+                            var cam = dlg.FileName;
+                            if (!video) try { cam = Capa.GuardarImagem(dlg.FileName, "podcast-fundo"); } catch (Exception ex) { Registro.Erro("podcast: copiar fundo", ex); }
+                            Enviar(new { tipo = "podEscolhido", para = Txt("para"), caminho = cam });
+                        }
+                        break;
+                    }                // ---------- (0.1.33) Via Sacra ----------
                 case "viaSacra":
                     switch (Txt("acao"))
                     {

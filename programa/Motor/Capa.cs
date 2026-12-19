@@ -70,7 +70,7 @@ namespace MiguelAngelusCast.Motor
         public string Celebracao { get; set; } = "";          // "" = automática
         // (0.1.32) MAT-0054: tipo de transmissão. "evento" (Auto de Natal, show, palestra…): sem nome nem cor do calendário,
         // "Apresentação" no lugar de "Celebrante", a agenda do MiguelAngelus não mexe na data. Tema = desenho do fundo Tema ("" = pela data)
-        public string Tipo { get; set; } = "missa";           // missa | evento
+        public string Tipo { get; set; } = "missa";           // missa | evento | treinamento | podcast (0.1.36)
         public string Tema { get; set; } = "";
         public string Proxima { get; set; } = "";             // "Domingo, 07h00" no Encerramento
         public bool EsperaAuto { get; set; }                  // põe a Tela de espera no ar sozinho, X minutos antes
@@ -171,13 +171,18 @@ namespace MiguelAngelusCast.Motor
             ["vermelho"] = new Paleta { Nome = "Vermelho", F0 = Hex("#ad2a34"), F1 = Hex("#761822"), F2 = Hex("#3c0a10"), P1 = .45f, Amostra = Hex("#8e1f2a"), Tinta = Hex("#fbf0ee"), Acento = Hex("#efc77c"), I1 = Hex("#c04a52"), I2 = Hex("#6e1620") },
             ["rosa"] = new Paleta { Nome = "Rosa", F0 = Hex("#dc9db4"), F1 = Hex("#ad6884"), F2 = Hex("#6c3450"), P1 = .5f, Amostra = Hex("#c27a96"), Tinta = Hex("#fff6f8"), Acento = Hex("#fbe2a8"), I1 = Hex("#e2a9bd"), I2 = Hex("#8e4a68") },
         };
-        public static bool Evento(CapaCfg c) => c.Tipo == "evento";
-        public static string CorAuto(CapaCfg c) => Evento(c) ? (TemaUsado(c) is "quaresma" ? "vermelho" : TemaUsado(c) is "advento" ? "roxo" : "branco") : Liturgia.Info(c.Quando).cor;
+        // (0.1.36) Treinamento e Podcast funcionam como um evento (sem o calendário), com textos e desenho próprios
+        public static bool Evento(CapaCfg c) => c.Tipo is "evento" or "treinamento" or "podcast";
+        public static bool Treino(CapaCfg c) => c.Tipo == "treinamento";
+        public static bool Pod(CapaCfg c) => c.Tipo == "podcast";
+        public static string CorAuto(CapaCfg c) => Treino(c) ? "verde" : Pod(c) ? "roxo" : Evento(c) ? (TemaUsado(c) is "quaresma" ? "vermelho" : TemaUsado(c) is "advento" ? "roxo" : "branco") : Liturgia.Info(c.Quando).cor;
+        /// <summary>O rótulo do nome de quem conduz: Celebrante (Missa), Apresentação (evento, podcast), Com (treinamento).</summary>
+        public static string RotuloPessoa(CapaCfg c) => Treino(c) ? "Com" : Evento(c) ? "Apresentação" : "Celebrante";
         /// <summary>A cor litúrgica usada (com "cor da paróquia" no fundo, continua a do calendário, para o Início e as cenas).</summary>
         public static string CorUsada(CapaCfg c) => Paletas.ContainsKey(c.Cor ?? "") ? c.Cor : CorAuto(c);
         public static string CelebracaoUsada(CapaCfg c) => !string.IsNullOrWhiteSpace(c.Celebracao) ? c.Celebracao.Trim() : Evento(c) ? "" : Liturgia.Info(c.Quando).nome;
         public static string TemaUsado(CapaCfg c) => Evento(c) && Array.IndexOf(Temas.Lista, c.Tema ?? "") >= 0 ? c.Tema : Temas.DoDia(c.Quando);
-        public static string TituloPadrao(CapaCfg c) => Evento(c) ? "Transmissão especial" : "Santa Missa";
+        public static string TituloPadrao(CapaCfg c) => Treino(c) ? "Treinamento" : Pod(c) ? "Podcast" : Evento(c) ? "Transmissão especial" : "Santa Missa";
         public static string ParoquiaUsada(CapaCfg c) => !string.IsNullOrWhiteSpace(c.Paroquia) ? c.Paroquia.Trim() : (Miguel.Paroquia ?? "").Trim();
 
         public static bool CorValida(string s, out Color cor)
@@ -396,7 +401,7 @@ namespace MiguelAngelusCast.Motor
                         var r = c.Modelo == "faixa" ? Tr(new RectangleF(.66f * W, .1f * H, .28f * W, .8f * H), .66f * W, .1f * H, aI, W, H) : caixaImg;
                         if (caixas != null) caixas["imagem"] = r;
                         if (c.Modelo == "dividida") using (var lg = new LinearGradientBrush(RectangleF.Inflate(r, 1, 1), P.I1, P.I2, 70f)) g.FillRectangle(lg, r);
-                        Simbolo(g, r, P.Acento, null, u, SimboloNatal(c), SimboloCruz(c));
+                        Simbolo(g, r, P.Acento, null, u, SimboloNatal(c), SimboloCruz(c), c.Tipo);
                     }
                     else
                     {
@@ -413,7 +418,7 @@ namespace MiguelAngelusCast.Motor
                         var st = g.Save(); g.SetClip(forma);
                         using (var lg = new LinearGradientBrush(RectangleF.Inflate(caixaImg, 1, 1), P.I1, P.I2, 70f)) g.FillRectangle(lg, caixaImg);
                         if (foto != null) Cobrir(g, foto, caixaImg, L);
-                        else Simbolo(g, caixaImg, P.Acento, c.Imagem == "simbolo" ? null : "Escolha a imagem nos ajustes", u, SimboloNatal(c), SimboloCruz(c));
+                        else Simbolo(g, caixaImg, P.Acento, c.Imagem == "simbolo" ? null : "Escolha a imagem nos ajustes", u, SimboloNatal(c), SimboloCruz(c), c.Tipo);
                         if (c.Modelo == "vitral") Vitral(g, caixaImg, P, u, px);
                         g.Restore(st);
                     }
@@ -464,7 +469,7 @@ namespace MiguelAngelusCast.Motor
                 float Textos(float y)
                 {
                     float yBloco = y;
-                    string eyebrow = fim ? (Evento(c) ? "Obrigado por assistir" : "Obrigado por participar") : espera ? "Em instantes, ao vivo" : "Transmissão ao vivo";
+                    string eyebrow = fim ? (Treino(c) ? "Obrigado por participar" : Pod(c) ? "Obrigado por ouvir" : Evento(c) ? "Obrigado por assistir" : "Obrigado por participar") : espera ? "Em instantes, ao vivo" : Treino(c) ? "Treinamento ao vivo" : Pod(c) ? "Podcast ao vivo" : "Transmissão ao vivo";
                     using var fEb = Fonte(LT.Forte, 1.15f * u, LT.ForteEstilo);
                     using var bAc = new SolidBrush(P.Acento); using var bTi = new SolidBrush(tinta); using var bSu = new SolidBrush(suave);
                     y += Espacado(g, eyebrow.ToUpperInvariant(), fEb, bAc, x0, y, tw, L.centro, .32f) + 1.3f * u;
@@ -501,7 +506,7 @@ namespace MiguelAngelusCast.Motor
                     if (!string.IsNullOrWhiteSpace(c.Extra))
                         using (var fEx = Fonte(LT.Tit, 2.2f * u * Math.Min(LT.TitEscala, 1.15f), LT.TitEstilo, true))
                             y += .6f * u + Bloco(g, c.Extra.Trim(), fEx, bAc, x0, y + .6f * u, tw, L.centro, 1.2f);
-                    string chamada = fim && string.IsNullOrWhiteSpace(c.Proxima) ? (Evento(c) ? (TemaUsado(c) == "natal" ? "Feliz e santo Natal!" : TemaUsado(c) == "quaresma" ? "Por tua santa cruz remiste o mundo" : "Deus abençoe você e a sua família") : "Deus abençoe a sua semana") : L.chamada ? c.Chamada : null;
+                    string chamada = fim && string.IsNullOrWhiteSpace(c.Proxima) ? (Treino(c) ? "Bons estudos e até a próxima!" : Pod(c) ? "Até o próximo episódio!" : Evento(c) ? (TemaUsado(c) == "natal" ? "Feliz e santo Natal!" : TemaUsado(c) == "quaresma" ? "Por tua santa cruz remiste o mundo" : "Deus abençoe você e a sua família") : "Deus abençoe a sua semana") : L.chamada ? c.Chamada : null;
                     if (!string.IsNullOrWhiteSpace(chamada))
                         using (var fCh = Fonte(LT.Corpo, 1.35f * u, FontStyle.Regular)) y += 1.2f * u + Bloco(g, chamada.Trim(), fCh, bSu, x0, y + 1.2f * u, tw, L.centro, 1.4f);
 
@@ -509,7 +514,7 @@ namespace MiguelAngelusCast.Motor
                     if (!(fim && string.IsNullOrWhiteSpace(c.Proxima)))
                     {
                         y += 2.6f * u;
-                        string rot = fim ? (Evento(c) ? "PRÓXIMA TRANSMISSÃO" : "PRÓXIMA MISSA") : "AO VIVO", data = fim ? c.Proxima.Trim() : DataLonga(c.Quando), hora = fim ? "" : Hora(c.Quando);
+                        string rot = fim ? (Treino(c) ? "PRÓXIMO TREINAMENTO" : Pod(c) ? "PRÓXIMO EPISÓDIO" : Evento(c) ? "PRÓXIMA TRANSMISSÃO" : "PRÓXIMA MISSA") : "AO VIVO", data = fim ? c.Proxima.Trim() : DataLonga(c.Quando), hora = fim ? "" : Hora(c.Quando);
                         string cont = null;
                         if (espera)
                         {
@@ -568,7 +573,7 @@ namespace MiguelAngelusCast.Motor
 
                     // marcas e celebrante
                     var mm = marcasNoTexto ? marcas : new List<Bitmap>();
-                    bool temCeleb = !string.IsNullOrWhiteSpace(c.Celebrante); string rotCeleb = Evento(c) ? "Apresentação" : "Celebrante";
+                    bool temCeleb = !string.IsNullOrWhiteSpace(c.Celebrante); string rotCeleb = RotuloPessoa(c);
                     if (mm.Count > 0 || temCeleb)
                     {
                         y += 2.6f * u;
@@ -975,12 +980,14 @@ namespace MiguelAngelusCast.Motor
         }
         // desenho próprio do Cast: raios, hóstia com cruz e cálice (o mesmo do protótipo)
         // (0.1.32) num evento de Natal o símbolo vira a estrela de Belém sobre a manjedoura (desenho próprio)
-        static bool SimboloNatal(CapaCfg c) => Evento(c) && TemaUsado(c) is "natal" or "advento";
+        static bool SimboloNatal(CapaCfg c) => c.Tipo == "evento" && TemaUsado(c) is "natal" or "advento";
         // (0.1.33) num evento da Quaresma (Via Sacra) o símbolo vira a cruz com o pano roxo e a coroa de espinhos
-        static bool SimboloCruz(CapaCfg c) => Evento(c) && TemaUsado(c) == "quaresma";
-        static void Simbolo(Graphics g, RectangleF r, Color cor, string aviso, float u, bool natal = false, bool cruz = false)
+        static bool SimboloCruz(CapaCfg c) => c.Tipo == "evento" && TemaUsado(c) == "quaresma";
+        static void Simbolo(Graphics g, RectangleF r, Color cor, string aviso, float u, bool natal = false, bool cruz = false, string tipo = null)
         {
-            if (natal) { SimboloBelem(g, r, cor); }
+            if (tipo == "podcast") { SimboloMicrofone(g, r, cor); }
+            else if (tipo == "treinamento") { SimboloCapelo(g, r, cor); }
+            else if (natal) { SimboloBelem(g, r, cor); }
             else if (cruz) { SimboloCruzEspinhos(g, r, cor); }
             else
             {
@@ -1004,6 +1011,80 @@ namespace MiguelAngelusCast.Motor
             if (aviso != null)
                 using (var f = new Font("Segoe UI", 1.2f * u, GraphicsUnit.Pixel)) using (var b = new SolidBrush(Color.FromArgb(220, 255, 255, 255)))
                     g.DrawString(aviso, f, b, new RectangleF(r.X, r.Bottom - 4 * u, r.Width, 3 * u), new StringFormat { Alignment = StringAlignment.Center });
+        }
+        // (0.1.36) Podcast: microfone de estúdio com as ondas do som (desenho próprio)
+        static void SimboloMicrofone(Graphics g, RectangleF r, Color cor)
+        {
+            float esc = Math.Min(r.Width * .7f / 240, r.Height * .7f / 300), w = 240 * esc, h = 300 * esc;
+            var st = g.Save(); g.TranslateTransform(r.X + (r.Width - w) / 2, r.Y + (r.Height - h) / 2); g.ScaleTransform(esc, esc);
+            using (var onda = new Pen(Color.FromArgb(150, cor), 5) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            using (var onda2 = new Pen(Color.FromArgb(90, cor), 4) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                g.DrawArc(onda, 120 - 82, 95 - 82, 164, 164, -38, 76); g.DrawArc(onda, 120 - 82, 95 - 82, 164, 164, 142, 76);
+                g.DrawArc(onda2, 120 - 112, 95 - 112, 224, 224, -32, 64); g.DrawArc(onda2, 120 - 112, 95 - 112, 224, 224, 148, 64);
+            }
+            using (var corpo = new GraphicsPath())
+            {
+                corpo.AddArc(82, 18, 76, 76, 180, 180); corpo.AddLine(158, 56, 158, 132); corpo.AddArc(82, 94, 76, 76, 0, 180); corpo.CloseFigure();
+                using var hb = new SolidBrush(Hex("#fbf6e8")); g.FillPath(hb, corpo);
+                var stG = g.Save(); g.SetClip(corpo);
+                using (var grade = new Pen(Color.FromArgb(120, cor), 2.2f))
+                {
+                    for (int y = 30; y < 168; y += 13) g.DrawLine(grade, 80, y, 160, y);
+                    for (int x = 94; x < 160; x += 13) g.DrawLine(grade, x, 18, x, 170);
+                }
+                g.Restore(stG);
+                using var pc = new Pen(cor, 4) { LineJoin = LineJoin.Round }; g.DrawPath(pc, corpo);
+            }
+            using (var pc = new Pen(Color.FromArgb(235, cor), 8) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                g.DrawArc(pc, 64, 60, 112, 140, 0, 180);      // o suporte em U
+                g.DrawLine(pc, 120, 200, 120, 262);           // a haste
+                g.DrawLine(pc, 78, 266, 162, 266);            // a base
+            }
+            g.Restore(st);
+        }
+        // (0.1.36) Treinamento: capelo de formatura sobre um livro aberto (desenho próprio)
+        static void SimboloCapelo(Graphics g, RectangleF r, Color cor)
+        {
+            float esc = Math.Min(r.Width * .7f / 240, r.Height * .7f / 300), w = 240 * esc, h = 300 * esc;
+            var st = g.Save(); g.TranslateTransform(r.X + (r.Width - w) / 2, r.Y + (r.Height - h) / 2); g.ScaleTransform(esc, esc);
+            using (var raio = new Pen(Color.FromArgb(110, cor), 1.2f))
+                foreach (var (x2, y2) in new[] { (120, 0), (40, 18), (200, 18), (0, 70), (240, 70) }) g.DrawLine(raio, 120, 110, x2, y2);
+            using var hb = new SolidBrush(Hex("#fbf6e8"));
+            using var cb = new SolidBrush(Color.FromArgb(235, cor));
+            // livro aberto embaixo
+            using (var livro = new GraphicsPath())
+            {
+                livro.AddBezier(120, 232, 90, 214, 50, 214, 22, 222); livro.AddLine(22, 222, 22, 284);
+                livro.AddBezier(22, 284, 50, 276, 90, 276, 120, 292); livro.CloseFigure();
+                using var livro2 = new GraphicsPath();
+                livro2.AddBezier(120, 232, 150, 214, 190, 214, 218, 222); livro2.AddLine(218, 222, 218, 284);
+                livro2.AddBezier(218, 284, 190, 276, 150, 276, 120, 292); livro2.CloseFigure();
+                g.FillPath(hb, livro); g.FillPath(hb, livro2);
+                using var pl = new Pen(cor, 3.5f) { LineJoin = LineJoin.Round }; g.DrawPath(pl, livro); g.DrawPath(pl, livro2);
+                using var lin = new Pen(Color.FromArgb(120, cor), 2f);
+                for (int i = 0; i < 3; i++) { g.DrawLine(lin, 40, 240 + i * 13, 100, 246 + i * 13); g.DrawLine(lin, 140, 246 + i * 13, 200, 240 + i * 13); }
+            }
+            // a base do capelo
+            using (var bas = new GraphicsPath())
+            {
+                bas.AddLine(62, 128, 62, 180); bas.AddBezier(62, 180, 90, 200, 150, 200, 178, 180); bas.AddLine(178, 180, 178, 128); bas.CloseFigure();
+                g.FillPath(cb, bas);
+            }
+            // o tampo (losango)
+            using (var tampo = new GraphicsPath())
+            {
+                tampo.AddPolygon(new[] { new PointF(120, 62), new PointF(232, 110), new PointF(120, 158), new PointF(8, 110) });
+                g.FillPath(cb, tampo);
+                using var brilho = new Pen(Hex("#fbf6e8"), 3) { LineJoin = LineJoin.Round }; g.DrawPath(brilho, tampo);
+            }
+            // a borla
+            using (var pb = new Pen(Hex("#fbf6e8"), 3.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            { g.DrawLine(pb, 120, 110, 196, 124); g.DrawLine(pb, 196, 124, 196, 182); }
+            g.FillEllipse(hb, 113, 103, 14, 14);
+            using (var borla = new GraphicsPath()) { borla.AddPolygon(new[] { new PointF(190, 180), new PointF(202, 180), new PointF(208, 206), new PointF(184, 206) }); g.FillPath(hb, borla); }
+            g.Restore(st);
         }
         static void SimboloCruzEspinhos(Graphics g, RectangleF r, Color cor)
         {

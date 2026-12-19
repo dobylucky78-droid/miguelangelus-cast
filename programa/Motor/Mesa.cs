@@ -367,6 +367,112 @@ namespace MiguelAngelusCast.Motor
             Registro.Info($"treinamento: {manter.Count} cenas montadas");
             verCamadas++; LimparFontes(); Salvar(); Avisar();
         });
+        // ---------- (0.1.36) 🎙 Podcast: as cenas "pod-…" (abertura, todos, cada pessoa, já voltamos, encerramento, vinhetas) ----------
+        public const string PodNome = "pod-nome", PodAssunto = "pod-assunto", PodLogo = "pod-logo";
+        static float AlturaDe(float l, int pl, int pa) => l * 1920f * pa / pl / 1080f;
+        public void PodcastMontar(PodcastCfg cfg, string logo) => Fazer(() =>
+        {
+            cfg ??= new PodcastCfg();
+            FontePodcast.Logo = logo;
+            var pessoas = (cfg.Pessoas ?? new List<PodPessoa>()).Where(p => p != null && !string.IsNullOrWhiteSpace(p.Camera)).Take(Podcast.MaxPessoas).ToList();
+            var fundo = "cor:" + (string.IsNullOrWhiteSpace(cfg.Cor) ? "#14213d" : cfg.Cor.Trim());
+            // (0.1.36) o que foi ajustado no Ao vivo (lugar e tamanho das camadas, camadas acrescentadas) volta depois de montar de novo
+            var antes = Cfg.Cenas.Where(c => c.Id.StartsWith("pod-")).ToDictionary(c => c.Id, c => (cam: (c.Camadas ?? new List<Camada>()).ToList(), ret: c.Ret?.ToArray(), fonte: c.Fonte));
+            int nAntes = Cfg.Cenas.Count(c => System.Text.RegularExpressions.Regex.IsMatch(c.Id, @"^pod-p\d$"));
+            void Restaurar(CenaCfg c)
+            {
+                if (!antes.TryGetValue(c.Id, out var v)) return;
+                if (c.Id == "pod-todos" && nAntes != pessoas.Count) return;   // mudou o número de pessoas: a grade é outra
+                foreach (var k in c.Camadas)
+                {
+                    var o = v.cam.FirstOrDefault(x => x.Id == k.Id); if (o == null || ((k.Id ?? "").StartsWith("pod-cam") && o.Fonte != k.Fonte)) continue;
+                    k.X = o.X; k.Y = o.Y; k.L = o.L; k.A = o.A; k.Moldura = o.Moldura; k.Opacidade = o.Opacidade; k.Atras = o.Atras;
+                    if ((k.Id ?? "").StartsWith("pod-cam")) k.Preencher = o.Preencher;
+                }
+                foreach (var o in v.cam.Where(x => !(x.Id ?? "").StartsWith("pod-")))
+                    if (c.Camadas.Count < 12) c.Camadas.Add(o);
+                if (v.ret != null && v.fonte == c.Fonte) c.Ret = v.ret;   // o recorte só vale para a mesma câmera
+            }
+            var manter = new HashSet<string>();
+            CenaCfg Pegar(string id, string nome)
+            {
+                manter.Add(id);
+                var c = Cena(id); if (c == null) { c = new CenaCfg { Id = id }; Cfg.Cenas.Add(c); }
+                c.Nome = "🎙 " + nome; c.SemSobrepor = true; c.Ret = null; c.Camadas = new List<Camada>();
+                return c;
+            }
+            Camada CamNome(int n, float x, float y, float l) => new Camada { Id = PodNome + n, Nome = "🏷 Nome " + n, Fonte = "podcast:nome:" + n, X = x, Y = y, L = l, A = AlturaDe(l, Podcast.NomeL, Podcast.NomeA), Preencher = true, Opacidade = 100, Ligada = cfg.Nomes };
+            Camada CamAssunto(float x, float y, float l) => new Camada { Id = PodAssunto, Nome = "💬 Assunto", Fonte = "podcast:assunto", X = x, Y = y, L = l, A = AlturaDe(l, Podcast.AssL, Podcast.AssA), Preencher = true, Opacidade = 100, Ligada = cfg.Assunto };
+            void Marca(CenaCfg c, float x, float y)
+            {
+                if (!string.IsNullOrWhiteSpace(logo)) c.Camadas.Add(new Camada { Id = PodLogo, Nome = "🏛 Logo", Fonte = "imagem:" + logo, X = x, Y = y, L = .075f, A = .08f, Opacidade = 100, Ligada = cfg.Logo });
+            }
+            // vinheta de abertura (vídeo com música), abertura
+            if (!string.IsNullOrWhiteSpace(cfg.VideoAbertura)) { var v = Pegar("pod-vinheta", "Vinheta de abertura"); v.Fonte = "video:" + cfg.VideoAbertura.Trim(); v.Preencher = false; }
+            var ab = Pegar("pod-abertura", "Abertura"); ab.Fonte = "podcast:abertura"; ab.Preencher = true;
+            // todos juntos: lado a lado (2), três colunas (3) ou grade 2×2 (4), sobre a cor do programa; faixa de cima para o assunto
+            if (pessoas.Count > 0)
+            {
+                var t = Pegar("pod-todos", pessoas.Count == 1 ? "Conversa" : "Todos juntos");
+                if (pessoas.Count == 1)
+                {
+                    t.Fonte = pessoas[0].Camera; t.Preencher = true;
+                    t.Camadas.Add(CamNome(1, .035f, .79f, .36f));
+                    t.Camadas.Add(CamAssunto(.035f, .035f, .5f)); Marca(t, .905f, .03f);
+                }
+                else
+                {
+                    t.Fonte = fundo; t.Preencher = true;
+                    const float topo = .12f, base_ = .975f, mx = .015f, gap = .012f;
+                    var quadros = new List<float[]>();
+                    if (pessoas.Count == 4)
+                    {
+                        float l = (1 - 2 * mx - gap) / 2, a = (base_ - topo - gap) / 2;
+                        for (int i = 0; i < 4; i++) quadros.Add(new[] { mx + (i % 2) * (l + gap), topo + (i / 2) * (a + gap), l, a });
+                    }
+                    else
+                    {
+                        int n = pessoas.Count; float l = (1 - 2 * mx - (n - 1) * gap) / n;
+                        for (int i = 0; i < n; i++) quadros.Add(new[] { mx + i * (l + gap), topo, l, base_ - topo });
+                    }
+                    for (int i = 0; i < pessoas.Count; i++)
+                    {
+                        var q = quadros[i];
+                        t.Camadas.Add(new Camada { Id = "pod-cam" + (i + 1), Nome = "🎥 " + (string.IsNullOrWhiteSpace(pessoas[i].Nome) ? "Pessoa " + (i + 1) : pessoas[i].Nome.Trim()), Fonte = pessoas[i].Camera, X = q[0], Y = q[1], L = q[2], A = q[3], Preencher = true, Opacidade = 100, Ligada = true });
+                    }
+                    for (int i = 0; i < pessoas.Count; i++)
+                    {
+                        var q = quadros[i]; float l = Math.Min(q[2] * .94f, .34f), a = AlturaDe(l, Podcast.NomeL, Podcast.NomeA);
+                        t.Camadas.Add(CamNome(i + 1, q[0] + q[2] * .03f, q[1] + q[3] - a - .02f, l));
+                    }
+                    t.Camadas.Add(CamAssunto(.2f, .018f, .6f)); Marca(t, .015f, .018f);
+                }
+                // cada pessoa em tela cheia
+                for (int i = 0; i < pessoas.Count; i++)
+                {
+                    var p = pessoas[i];
+                    var c = Pegar("pod-p" + (i + 1), string.IsNullOrWhiteSpace(p.Nome) ? "Pessoa " + (i + 1) : p.Nome.Trim());
+                    c.Fonte = p.Camera; c.Preencher = true;
+                    c.Camadas.Add(CamNome(i + 1, .035f, .79f, .36f));
+                    c.Camadas.Add(CamAssunto(.035f, .035f, .5f)); Marca(c, .905f, .03f);
+                }
+            }
+            var vj = Pegar("pod-volta", "Já voltamos"); vj.Fonte = "podcast:volta"; vj.Preencher = true;
+            var fim = Pegar("pod-fim", "Encerramento"); fim.Fonte = "podcast:fim"; fim.Preencher = true;
+            if (!string.IsNullOrWhiteSpace(cfg.VideoEncerramento)) { var v = Pegar("pod-vinheta-fim", "Vinheta de encerramento"); v.Fonte = "video:" + cfg.VideoEncerramento.Trim(); v.Preencher = false; }
+            foreach (var c in Cfg.Cenas.Where(c => manter.Contains(c.Id))) { Restaurar(c); c.Camadas = Limpar(c.Camadas); c.Ret = Limpar(c.Ret); }
+            // as que saíram (uma pessoa a menos, vinheta tirada) vão embora, menos a que está no ar
+            Cfg.Cenas.RemoveAll(c => c.Id.StartsWith("pod-") && !manter.Contains(c.Id) && c.Id != Cfg.Programa && c.Id != para);
+            Registro.Info($"podcast: {manter.Count} cenas montadas ({pessoas.Count} pessoas)");
+            verCamadas++; LimparFontes(); Salvar(); Avisar();
+        });
+        /// <summary>🏷 nomes, 💬 assunto e 🏛 logo, ligados e desligados de uma vez em todas as cenas do podcast.</summary>
+        public void PodcastLigar(string qual, bool ligada) => Fazer(() =>
+        {
+            Func<string, bool> eh = qual switch { "nomes" => id => id.StartsWith(PodNome), "assunto" => id => id == PodAssunto, "logo" => id => id == PodLogo, _ => _ => false };
+            foreach (var k in Cfg.Cenas.Where(c => c.Id.StartsWith("pod-")).SelectMany(c => c.Camadas ?? new List<Camada>()).Where(k => eh(k.Id ?? ""))) k.Ligada = ligada;
+            verCamadas++; Salvar(); Avisar();
+        });
         public void TreinoLigar(string qual, bool ligada, string fundo = null) => Fazer(() =>
         {
             string id = qual switch { "cel" => TrnCel, "logo" => TrnLogo, "selo" => TrnSelo, _ => TrnEu };
