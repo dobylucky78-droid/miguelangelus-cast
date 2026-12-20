@@ -50,7 +50,7 @@ namespace MiguelAngelusCast
             {
                 if ((saida.AoVivo || saida.Gravando) && MessageBox.Show(this, (saida.AoVivo ? "A transmissão está no ar" : "A gravação está ligada") + ".\n\nEncerrar e fechar o Cast?", "MiguelAngelus Cast", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 { e.Cancel = true; return; }
-                Controle.Parar(); Celular.Parar(); relogio.Stop(); relogioSom.Stop(); relogioRastreio.Stop(); joystick?.Dispose(); try { rastreio?.Dispose(); } catch { } saida.Dispose(); auxLive?.Dispose(); snapMesa?.Dispose(); try { fone?.Dispose(); } catch { } som.Dispose(); mesaSom.Dispose(); mesa.Dispose();
+                Controle.Parar(); Celular.Parar(); relogio.Stop(); relogioSom.Stop(); relogioRastreio.Stop(); joystick?.Dispose(); try { rastreio?.Dispose(); } catch { } try { ndiSaida?.Dispose(); } catch { } try { folego.Dispose(); } catch { } saida.Dispose(); auxLive?.Dispose(); snapMesa?.Dispose(); try { fone?.Dispose(); } catch { } som.Dispose(); mesaSom.Dispose(); mesa.Dispose();
                 // (0.1.12) leva para a nuvem o que mudou nesta sessão (até 8 s; sem internet, vai na próxima vez)
                 if (Nuvem.Ligada) try { System.Threading.Tasks.Task.Run(() => Nuvem.Sincronizar(false)).Wait(8000); } catch { }
                 Registro.Info("fechou");
@@ -84,6 +84,7 @@ namespace MiguelAngelusCast
         {
             // (0.1.1) o NDI começa já, à parte (leva vários segundos); quando fica pronto, procura o MiguelAngelus de novo pela rede
             Ndi.IniciarAoFundo().ContinueWith(t => { if (t.Result && Miguel.Erro != "") _ = Miguel.Agora(); });
+            _ = System.Threading.Tasks.Task.Run(() => FonteWebcam.Equipamentos());   // (0.1.37) câmeras USB deste computador: lidas uma vez ao abrir
             try
             {
                 var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Program.PastaDados, "WebView2"));
@@ -108,6 +109,8 @@ namespace MiguelAngelusCast
                 mesa.QuadroDeSaida += saida.Receber;
                 Resize += (s2, e2) => mesa.TelaOculta = WindowState == FormWindowState.Minimized;   // (0.1.35)
                 saida.Som = som; som.Aplicar();
+                ndiSaida = new NdiSaida(mesa, som);                       // (0.1.37) saída NDI para o OBS (imagem + som dos vídeos)
+                if (saida.Cfg.NdiSaida) ndiSaida.Ligar(true);
                 fone = new Fone(som); Celular.Som = som;
                 mesaSom.Mudou += () => { if (somCfgPendente) return; somCfgPendente = true; Na(() => { somCfgPendente = false; EnviarSomCfg(false); }); };
                 mesaSom.Conectar(som.Cfg.MesaIp);
@@ -133,7 +136,7 @@ namespace MiguelAngelusCast
                 mesa.AvisarSom();
                 _ = System.Threading.Tasks.Task.Run(() => { try { som.AtualizarExtras(mesa.EntradasDeSom()); } catch (Exception ex) { Registro.Erro("entradas extras", ex); } });
 
-                relogio.Tick += (s, e) => { try { VigiarQualidade(); } catch (Exception ex) { Registro.Erro("qualidade automática", ex); } Enviar(new { tipo = "numeros", qps = Math.Round(mesa.QpsReal, 1), ms = Math.Round(mesa.MsQuadro, 1), atrasos = mesa.Atrasos, faltas = som.Faltas, descartes = som.Descartes }); Enviar(saida.Estado()); };
+                relogio.Tick += (s, e) => { try { VigiarQualidade(); } catch (Exception ex) { Registro.Erro("qualidade automática", ex); } try { VigiarFolego(); } catch (Exception ex) { Registro.Erro("fôlego", ex); } Enviar(new { tipo = "numeros", qps = Math.Round(mesa.QpsReal, 1), ms = Math.Round(mesa.MsQuadro, 1), atrasos = mesa.Atrasos, faltas = som.Faltas, descartes = som.Descartes, cpu = double.IsNaN(folego.CpuTotal) ? (double?)null : Math.Round(folego.CpuTotal), alivio = folego.Aliviando, ndi = ndiSaida?.Ligada == true ? ndiSaida.Conexoes : -1 }); Enviar(saida.Estado()); };
                 relogio.Start();
                 roteiro = new Roteiro(mesa, PrepararRastreio, () => rastreio);
                 roteiro.Mudou += () => { if (rotPendente) return; rotPendente = true; Na(() => { rotPendente = false; EnviarRoteiro(null); }); };
@@ -241,6 +244,17 @@ namespace MiguelAngelusCast
                 catch (Exception ex) { Na(() => qPerguntando = false); Registro.Info("qualidade: não deu para ler a saúde da live: " + ex.Message); }
             });
         }
+        // (0.1.37) Fôlego (alívio do processador + alarme do som + desempenho.csv) e as vigias do som
+        readonly Folego folego = new Folego();
+        bool NoAr => saida.AoVivo || saida.Gravando || saida.ParteNome != null || (ndiSaida?.Conexoes ?? 0) > 0;
+        void VigiarFolego()
+        {
+            foreach (var a in folego.Tick(NoAr, mesa, saida, som, ndiSaida)) AvisarTela(a);
+            var s1 = som.Vigiar(); if (s1 != null) AvisarTela(s1);
+            var s2 = saida.Vigiar(); if (s2 != null) { AvisarTela(s2); EnviarSaidaCfg(); }
+        }
+        void AvisarTela(string t) { Enviar(new { tipo = "aviso", texto = t }); roteiro?.AvisoExtra(t); }
+
         void BaixarQualidade(string motivo)
         {
             qLento = qRuins = 0; qEsperaAte = DateTime.Now.AddSeconds(90); qProxYt = qEsperaAte.AddSeconds(30);
@@ -529,9 +543,10 @@ namespace MiguelAngelusCast
                   Dr = Color.FromArgb(0xc9, 0x9a, 0x2e), Rx = Color.FromArgb(0x7a, 0x4c, 0xc2), Cz = Color.FromArgb(0x5a, 0x66, 0x78);
             var l = new System.Collections.Generic.List<Controle.Tecla>();
             void T(string arq, string rot, string cmd, string extra, Color cor) => l.Add(new Controle.Tecla { Arquivo = arq, Rotulo = rot, Cmd = cmd, Extra = extra, Cor = cor });
-            var cs = mesa.Cfg.Cenas.ToList().Where(c => !(c.Fonte ?? "").StartsWith("capa:")).ToList();
+            var vis = mesa.CenasVisiveis();   // (0.1.37) só as cenas do perfil deste computador
+            var cs = vis.Where(c => !(c.Fonte ?? "").StartsWith("capa:")).ToList();
             string NomeCena(int i) => i < cs.Count ? cs[i].Nome : "Cena " + (i + 1);
-            int NumCena(int i) => i < cs.Count ? mesa.Cfg.Cenas.ToList().IndexOf(cs[i]) + 1 : i + 1;
+            int NumCena(int i) => i < cs.Count ? vis.IndexOf(cs[i]) + 1 : i + 1;
             string Curto(string s) => s.Length > 22 ? s.Substring(0, 21) + "…" : s;
             // fileira 1: quatro cenas no Preview + TRANSIÇÃO
             for (int i = 0; i < 4; i++) T($"{i + 1:00} Cena {i + 1}", Curto(NomeCena(i)), "preview", "cena=" + NumCena(i), Az);
@@ -553,7 +568,7 @@ namespace MiguelAngelusCast
             T("Via Sacra - próxima estação", "Estação ▶", "estacao", "ir=proxima", Vm);
             T("Via Sacra - esconder a tarja", "Esconder\ntarja", "estacao", "ir=esconder", Cz);
             // Mais: todas as cenas no Preview e direto no ar, e as posições das câmeras PTZ
-            var todas = mesa.Cfg.Cenas.ToList();
+            var todas = vis;
             string Limpo(string s) => string.Concat(s.Split(Path.GetInvalidFileNameChars())).Trim();
             for (int i = 0; i < todas.Count; i++)
             {
@@ -624,7 +639,7 @@ namespace MiguelAngelusCast
 
         object EstadoBotoes()
         {
-            var cs = mesa.Cfg.Cenas.ToList();
+            var cs = mesa.CenasVisiveis();
             var ml = roteiro?.Lista ?? new System.Collections.Generic.List<Momento>(); int ag = roteiro?.Agora ?? -1;
             string Mom(int i) => i >= 0 && i < ml.Count ? ml[i].Nome : "";
             return new
@@ -642,8 +657,10 @@ namespace MiguelAngelusCast
             };
         }
 
+        NdiSaida ndiSaida;
         void EnviarSaidaCfg() => Enviar(new
         {
+            ndiSaida = saida.Cfg.NdiSaida, ndiSaidaEstado = ndiSaida?.Estado ?? "", ndiSaidaNome = Environment.MachineName + " (" + NdiSaida.Nome + ")",   // (0.1.37)
             tipo = "saidaCfg", kbps = saida.Cfg.Kbps, codificador = saida.Cfg.Codificador, detectado = saida.Cfg.CodificadorDetectado, qualidadeAuto = saida.Cfg.QualidadeAuto, altura = saida.Cfg.AlturaSaida,
             pasta = saida.Cfg.PastaGravacao, temFfmpeg = File.Exists(Transmissor.Ffmpeg),
             destinos = saida.Cfg.Destinos.Select(x => new { id = x.Id, nome = x.Nome, tipo = x.Tipo, servidor = x.Servidor, ligado = x.Ligado, chave = Cofre.Mascara("chave:" + x.Id) })
@@ -910,7 +927,7 @@ namespace MiguelAngelusCast
         DateTime proxEmPe;
         void VersaoEmPe()
         {
-            if (saida.AoVivo || saida.Gravando || saida.ParteNome != null)
+            if (NoAr)   // (0.1.37) inclui a saída NDI com o OBS recebendo
             {
                 if (Vertical.Rodando) { Vertical.Parar(); Registro.Info("versão em pé: interrompida (live ou gravação ligada)"); }
                 if (Cortes.Rodando) { Cortes.Parar(); Registro.Info("transcrição/corte: interrompido (live ou gravação ligada)"); }
@@ -1975,6 +1992,22 @@ namespace MiguelAngelusCast
                     }
                     break;
                 case "qualidadeAuto": saida.Cfg.QualidadeAuto = Sim("on"); saida.Salvar(); EnviarSaidaCfg(); break;   // (0.1.23)
+                case "ndiSaida":   // (0.1.37) Ajustes → Saída NDI para o OBS
+                    saida.Cfg.NdiSaida = Sim("on"); saida.Salvar(); ndiSaida?.Ligar(saida.Cfg.NdiSaida); EnviarSaidaCfg();
+                    _ = System.Threading.Tasks.Task.Delay(3000).ContinueWith(_ => Na(EnviarSaidaCfg));   // o estado muda quando o NDI abre
+                    break;
+                case "procurarEquipamentos":   // (0.1.37) Ajustes → Procurar equipamentos
+                    _ = System.Threading.Tasks.Task.Run(() =>
+                    {
+                        var cams = FonteWebcam.Equipamentos(true);
+                        var ndi = Ndi.Fontes().Select(f => f.nome).ToList();
+                        var specs = mesa.Cfg.Cenas.ToList().SelectMany(c => new[] { c.Fonte }.Concat((c.Camadas ?? new System.Collections.Generic.List<Camada>()).Select(k => k.Fonte))).Where(s => s != null).Distinct().ToList();
+                        var faltam = specs.Where(s => s.StartsWith("webcam:") && !cams.Any(n => string.Equals(n, s.Substring(7), StringComparison.OrdinalIgnoreCase))).Select(s => s.Substring(7))
+                            .Concat(specs.Where(s => s.StartsWith("ndi:") && !s.Contains("(MiguelAngelus ") && Ndi.Pronto && !ndi.Contains(s.Substring(4))).Select(s => s.Substring(4))).ToList();
+                        if (faltam.Count > 0) Registro.Info("equipamentos: as cenas pedem e não estão neste computador: " + string.Join(", ", faltam));
+                        BeginInvoke(new Action(() => Enviar(new { tipo = "equipamentos", webcams = cams, ndi, faltam })));
+                    });
+                    break;
                 case "escolherPasta":
                     using (var fb = new FolderBrowserDialog { Description = "Pasta das gravações", SelectedPath = saida.Cfg.PastaGravacao, UseDescriptionForTitle = true })
                         if (fb.ShowDialog(this) == DialogResult.OK) { saida.Cfg.PastaGravacao = fb.SelectedPath; saida.Salvar(); EnviarSaidaCfg(); }
@@ -2343,6 +2376,8 @@ namespace MiguelAngelusCast
                 case "novaCena": mesa.NovaCena(Txt("nome"), Txt("fonte"), Sim("preencher")); break;
                 case "apagarCena": mesa.ApagarCena(Txt("id")); break;
                 case "duplicarCena": mesa.Duplicar(Txt("id")); break;
+                case "perfilCena": mesa.DefinirPerfilCena(Txt("id"), Txt("perfil")); break;   // (0.1.37)
+                case "trocarPerfil": mesa.TrocarPerfil(Txt("perfil")); break;                  // (0.1.37)
                 // (0.1.10) câmera PTZ da cena: posição salva na cena (coordenadas) e rastreio a partir dela
                 case "camCena": mesa.DefinirCamera(Txt("id"), Txt("camera"), Txt("rastreio"), Txt("pessoa")); break;
                 case "camCenaSalvar":

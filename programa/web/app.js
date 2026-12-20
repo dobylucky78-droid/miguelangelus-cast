@@ -81,8 +81,8 @@ if (NO_APP) {
   window.chrome.webview.addEventListener('message', e => {
     const m = e.data;
     if (m.tipo === 'quadro') desenharMonitores();
-    else if (m.tipo === 'estado') { Object.assign(E, m); renderCenas(); renderEfeitos(); if (typeof camadasEstado === 'function') camadasEstado(); if (typeof trnEstado === 'function') trnEstado(); if (typeof podEstado === 'function') podEstado(); if (typeof renderRoVivo === 'function') { renderRoVivo(); if (!document.activeElement?.closest('#roLista')) renderRoLista(); } }
-    else if (m.tipo === 'numeros') $('#numeros').textContent = `Saída ${E.saida || ''} · ${String(m.qps).replace('.', ',')} q/s · ${String(m.ms).replace('.', ',')} ms por quadro${m.atrasos ? ' · ' + m.atrasos + ' atrasos' : ''} · som: ${m.faltas || m.descartes ? `${m.faltas || 0} ${m.faltas === 1 ? 'falta' : 'faltas'} · ${m.descartes || 0} ${m.descartes === 1 ? 'descarte' : 'descartes'}` : 'sem falhas'}`;
+    else if (m.tipo === 'estado') { Object.assign(E, m); if (m.perfil && $('#ajPerfil')) $('#ajPerfil').value = m.perfil; renderCenas(); renderEfeitos(); if (typeof camadasEstado === 'function') camadasEstado(); if (typeof trnEstado === 'function') trnEstado(); if (typeof podEstado === 'function') podEstado(); if (typeof renderRoVivo === 'function') { renderRoVivo(); if (!document.activeElement?.closest('#roLista')) renderRoLista(); } }
+    else if (m.tipo === 'numeros') $('#numeros').textContent = `Saída ${E.saida || ''} · ${String(m.qps).replace('.', ',')} q/s · ${String(m.ms).replace('.', ',')} ms por quadro${m.atrasos ? ' · ' + m.atrasos + ' atrasos' : ''} · som: ${m.faltas || m.descartes ? `${m.faltas || 0} ${m.faltas === 1 ? 'falta' : 'faltas'} · ${m.descartes || 0} ${m.descartes === 1 ? 'descarte' : 'descartes'}` : 'sem falhas'}${m.cpu != null ? ' · processador ' + m.cpu + '%' : ''}${m.alivio ? ' · ⚠ alívio: prévia pausada' : ''}${m.ndi >= 0 ? ' · NDI: ' + (m.ndi ? m.ndi + ' recebendo' : 'ninguém recebendo') : ''}`;
     else if (m.tipo === 'versao') { $('#versao').textContent = 'versão ' + m.versao; $('#splashVersao').textContent = 'Versão ' + m.versao; $('#sobreVersao').textContent = 'versão ' + m.versao; }
     else if (m.tipo === 'fontesNdi') { preencherNdi(m.lista, m.erro); if (typeof cmNdi === 'function') cmNdi(m.lista, m.erro); }
     else if (m.tipo === 'camadaImagem') cmImagem(m);
@@ -119,7 +119,8 @@ if (NO_APP) {
     else if (m.tipo === 'capaImg') { if (m.modo === 'mini') $('#inCapa').src = 'data:image/jpeg;base64,' + m.img; else if (m.modo === CP.modo) { $('#cpImg').src = 'data:image/jpeg;base64,' + m.img; CP.caixas = m.caixas || {}; renderCaixas(); } }
     else if (m.tipo === 'rotVideoEscolhido') videoEscolhido(m);
     else if (m.tipo === 'somCfg') renderSomCfg(m);
-    else if (m.tipo === 'saidaCfg') renderAjSaida(m);
+    else if (m.tipo === 'saidaCfg') { renderAjSaida(m); $('#ajNdiSaida').checked = !!m.ndiSaida; $('#ajNdiNome').textContent = m.ndiSaidaNome || ''; $('#ajNdiEstado').textContent = m.ndiSaida ? (m.ndiSaidaEstado || '') : ''; }
+    else if (m.tipo === 'equipamentos') mostrarEquip(m);   // (0.1.37)
     else if (m.tipo === 'codificadores') {
       codTestados = m.lista;
       // (0.1.23) e por que os da placa não funcionaram (ex.: driver da NVIDIA velho)
@@ -286,6 +287,9 @@ $('#cenas').addEventListener('contextmenu', e => {
     <button data-m="renomear">Aa Renomear</button>
     <div class="mc-ren" hidden><input maxlength="60" value="${esc(c.nome)}"><button data-m="ok">OK</button></div>
     <hr>
+    <div class="mc-tit" style="font-weight:normal">Aparece em:</div>
+    ${[['', '🏠⛪ Casa e Igreja'], ['Casa', '🏠 Só em Casa'], ['Igreja', '⛪ Só na Igreja']].map(([p, r]) => `<button data-m="perfil" data-p="${p}">${(c.perfilCena || '') === p ? '✓ ' : ''}${r}</button>`).join('')}
+    <hr>
     <button data-m="apagar" class="mc-perigo" ${id === E.programa ? 'disabled title="A cena no ar não pode ser apagada"' : ''}>✕ Apagar</button>`;
   document.body.appendChild(m);
   const r = m.getBoundingClientRect();
@@ -298,6 +302,7 @@ $('#cenas').addEventListener('contextmenu', e => {
   m.addEventListener('click', ev => {
     const a = ev.target.closest('[data-m]')?.dataset.m; if (!a) return;
     if (a === 'duplicar') { enviar({ tipo: 'duplicarCena', id }); fecharMenuCena(); }
+    else if (a === 'perfil') { enviar({ tipo: 'perfilCena', id, perfil: ev.target.closest('[data-m]').dataset.p }); fecharMenuCena(); }   // (0.1.37)
     else if (a === 'camadas') { fecharMenuCena(); abrirCamadas(id); }
     else if (a === 'renomear') { m.querySelector('.mc-ren').hidden = false; inp.focus(); inp.select(); }
     else if (a === 'ok') renomear();
@@ -551,6 +556,17 @@ $('#ajDestinos').addEventListener('change', e => {
 });
 $('#ajKbps').onchange = $('#ajCod').onchange = $('#ajAltura').onchange = () => enviar({ tipo: 'salvarSaida', kbps: +$('#ajKbps').value, codificador: $('#ajCod').value, altura: +$('#ajAltura').value });
 $('#ajQualAuto').onchange = e => enviar({ tipo: 'qualidadeAuto', on: e.target.checked });   // (0.1.23)
+// (0.1.37) equipamentos: lidos ao abrir o Cast e por este botão
+$('#ajNdiSaida').onchange = e => { $('#ajNdiEstado').textContent = e.target.checked ? 'ligando…' : ''; enviar({ tipo: 'ndiSaida', on: e.target.checked }); };
+$('#ajPerfil').onchange =e => enviar({ tipo: 'trocarPerfil', perfil: e.target.value });
+$('#ajEquip').onclick = () => { $('#ajEquipLista').textContent = 'procurando…'; enviar({ tipo: 'procurarEquipamentos' }); };
+function mostrarEquip(m) {
+  const l = [];
+  l.push('Câmeras USB: ' + (m.webcams?.length ? m.webcams.join(', ') : 'nenhuma'));
+  l.push('Câmeras e telas pela rede (NDI): ' + (m.ndi?.length ? m.ndi.join(', ') : 'nenhuma encontrada (ou o NDI ainda está iniciando)'));
+  if (m.faltam?.length) l.push('⚠ As cenas pedem, mas não estão aqui: ' + m.faltam.join(', '));
+  $('#ajEquipLista').innerHTML = l.map(esc).join('<br>');
+}
 $('#btnTestarCod').onclick = () => { $('#ajCodInfo').textContent = 'testando…'; enviar({ tipo: 'testarCodificadores' }); };
 // (MAT-0038) NVIDIA antiga no último driver: oferece o FFmpeg compatível (pergunta antes de baixar)
 function renderCompat(c) {

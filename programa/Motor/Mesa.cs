@@ -32,6 +32,36 @@ namespace MiguelAngelusCast.Motor
         public PtzCena PtzFim { get; set; }
         public int MovVel { get; set; } = 2;         // 1 muito lenta | 2 lenta | 3 média | 4 rápida
         public bool MovVaiVolta { get; set; }        // vai e volta até a cena sair do ar
+        // (0.1.37) perfil da cena: "" = aparece em todos os computadores; "Casa" ou "Igreja" = só naquele perfil
+        public string Perfil { get; set; } = "";
+    }
+
+    // (0.1.37) Perfis: cada computador usa as cenas do seu perfil (as cenas vão pela nuvem; o perfil escolhido não vai).
+    // Pedido do usuário em 20/12/2026: as cenas da igreja não são usadas em casa, e vice-versa; e as de fora nem abrem
+    // as câmeras (não pesam no processador).
+    public static class PerfilLocal
+    {
+        public static readonly string[] Nomes = { "Casa", "Igreja" };
+        static readonly string arquivo = Path.Combine(Program.PastaDados, "perfil.json");   // só deste computador (fora da nuvem)
+        static string atual;
+        public static string Atual
+        {
+            get
+            {
+                if (atual != null) return atual;
+                try { if (File.Exists(arquivo)) atual = JsonSerializer.Deserialize<string>(File.ReadAllText(arquivo)); } catch { }
+                if (!Nomes.Contains(atual))
+                {
+                    // primeira vez: o computador da igreja (DESKTOP-OPM863B) começa no perfil Igreja; os outros, em Casa
+                    atual = string.Equals(Environment.MachineName, "DESKTOP-OPM863B", StringComparison.OrdinalIgnoreCase) ? "Igreja" : "Casa";
+                    Gravar(); Registro.Info("perfil deste computador: " + atual + " (escolhido pelo nome do computador; dá para trocar nos Ajustes)");
+                }
+                return atual;
+            }
+        }
+        public static void Escolher(string p) { if (!Nomes.Contains(p)) return; atual = p; Gravar(); Registro.Info("perfil deste computador: " + p); }
+        static void Gravar() { try { File.WriteAllText(arquivo, JsonSerializer.Serialize(atual)); } catch (Exception e) { Registro.Erro("gravar perfil.json", e); } }
+        public static bool Mostra(CenaCfg c) => string.IsNullOrEmpty(c.Perfil) || c.Perfil == Atual;
     }
 
     // (0.1.33) uma cena pedida pela aba 🎓 Treinamento: Tipo "janela" (Fonte = janela:…), "eu" (só a câmera) ou "celular"
@@ -86,6 +116,7 @@ namespace MiguelAngelusCast.Motor
         public int Qps { get; set; } = 30;
         public bool Miniaturas { get; set; } = true;       // (0.1.9) miniatura ao vivo em cada botão de cena (Ajustes › Aparência)
         public string WebcamResolucao { get; set; } = "1280x720";   // (0.1.35) tamanho pedido à câmera USB (1280x720 | 1920x1080)
+        public bool PerfisSeparados { get; set; }   // (0.1.37) as cenas antigas já foram separadas em Casa/Igreja
     }
 
     public sealed class Mesa : IDisposable
@@ -112,6 +143,7 @@ namespace MiguelAngelusCast.Motor
         int proxMini;
         public void DefinirMiniaturas(bool on) => Fazer(() => { Cfg.Miniaturas = on; Salvar(); Avisar(); });
         public volatile bool TelaOculta;                    // (0.1.35) a janela do Cast está minimizada
+        public volatile bool Aliviar;                       // (0.1.37) processador no limite: sem prévia nem miniaturas, monitor do programa a 7 q/s
         public event Action<long> MonitoresProntos;          // nº do quadro
         public event Action<string> EstadoMudou;             // JSON do estado
         public event Action<Imagem> QuadroDeSaida;           // para gravação/transmissão (etapa 2)
@@ -122,6 +154,7 @@ namespace MiguelAngelusCast.Motor
         public Mesa()
         {
             Cfg = Carregar();
+            ArrumarPreviewPrograma();   // (0.1.37) preview e programa do perfil deste computador
             FonteWebcam.Resolucao = Cfg.WebcamResolucao == "1920x1080" ? "1920x1080" : "1280x720";
             laco = new Thread(Rodar) { IsBackground = true, Name = "mesa", Priority = ThreadPriority.AboveNormal };
         }
@@ -139,12 +172,57 @@ namespace MiguelAngelusCast.Motor
                     foreach (var k in c.Cenas.Where(x => x.Camadas != null).SelectMany(x => x.Camadas).Concat(c.Sobrepor)) k.Fonte = AcharImagem(k.Fonte);
                     foreach (var x in c.Cenas) { x.Camadas = Limpar(x.Camadas); x.Ret = Limpar(x.Ret); }
                     c.Sobrepor = Limpar(c.Sobrepor);
+                    foreach (var x in c.Cenas) x.Perfil ??= "";
+                    if (!c.PerfisSeparados) SepararPerfis(c);
                     return c;
                 }
             }
             catch (Exception e) { Registro.Erro("ler mesa.json", e); }
             return Padrao();
         }
+        // (0.1.37) primeira vez com perfis: cena com câmera USB (a PIXY de casa) → Casa; cena com câmera de rede (NDI que não
+        // é o telão/letras do MiguelAngelus) → Igreja; o resto (capa, letras, imagens, treinamento, podcast) fica em todos.
+        // Depois o usuário ajusta pelo botão direito na cena.
+        static void SepararPerfis(MesaCfg c)
+        {
+            int casa = 0, igreja = 0;
+            foreach (var x in c.Cenas)
+            {
+                if (!string.IsNullOrEmpty(x.Perfil)) continue;   // treinamento e podcast também: as cenas deles usam a câmera USB de casa
+                var specs = new[] { x.Fonte }.Concat((x.Camadas ?? new List<Camada>()).Select(k => k.Fonte)).Where(s => s != null)
+                    .Select(s => s.StartsWith("recorte:") && s.Contains('|') ? s.Substring(s.IndexOf('|') + 1) : s).ToList();
+                bool usb = specs.Any(s => s.StartsWith("webcam:"));
+                bool rede = specs.Any(s => s.StartsWith("ndi:") && !s.Contains("(MiguelAngelus "));
+                if (usb && !rede) { x.Perfil = "Casa"; casa++; }
+                else if (rede && !usb) { x.Perfil = "Igreja"; igreja++; }
+            }
+            c.PerfisSeparados = true;
+            Registro.Info($"perfis: cenas separadas pela primeira vez ({casa} em Casa, {igreja} na Igreja, {c.Cenas.Count - casa - igreja} em todos)");
+            try { File.WriteAllText(arquivoCfg, JsonSerializer.Serialize(c, new JsonSerializerOptions { WriteIndented = true })); } catch (Exception e) { Registro.Erro("gravar mesa.json", e); }
+        }
+
+        // (0.1.37) as cenas deste computador (perfil atual), na ordem dos botões
+        public List<CenaCfg> CenasVisiveis() => Cfg.Cenas.ToList().Where(PerfilLocal.Mostra).ToList();
+        public void DefinirPerfilCena(string id, string perfil) => Fazer(() =>
+        {
+            var c = Cena(id); if (c == null) return;
+            c.Perfil = PerfilLocal.Nomes.Contains(perfil) ? perfil : "";
+            Registro.Info($"cena {c.Nome}: perfil {(c.Perfil == "" ? "todos" : c.Perfil)}");
+            ArrumarPreviewPrograma(); LimparFontes(); Salvar(); Avisar();
+        });
+        public void TrocarPerfil(string perfil) => Fazer(() =>
+        {
+            PerfilLocal.Escolher(perfil);
+            ArrumarPreviewPrograma(); LimparFontes(); Salvar(); Avisar();
+        });
+        // a cena do preview (e a do ar, se nada estiver em transição) tem de ser deste perfil
+        void ArrumarPreviewPrograma()
+        {
+            var vis = CenasVisiveis(); if (vis.Count == 0) return;
+            if (Cena(Cfg.Preview) is CenaCfg p && !PerfilLocal.Mostra(p)) Cfg.Preview = vis[0].Id;
+            if (relTrans == null && Cena(Cfg.Programa) is CenaCfg g && !PerfilLocal.Mostra(g)) Cfg.Programa = vis.FirstOrDefault(x => x.Fonte?.StartsWith("capa:") == true)?.Id ?? vis[0].Id;
+        }
+
         // backup vindo de outro computador: as imagens das camadas ficam na pasta "capa" daqui
         static string AcharImagem(string spec)
         {
@@ -181,7 +259,7 @@ namespace MiguelAngelusCast.Motor
         public volatile int PedidosTroca;
         public CenaCfg AcharCena(string q)
         {
-            var cs = Cfg.Cenas.ToList(); if (string.IsNullOrWhiteSpace(q)) return null;
+            var cs = CenasVisiveis(); if (string.IsNullOrWhiteSpace(q)) return null;
             if (int.TryParse(q, out var n)) return n >= 1 && n <= cs.Count ? cs[n - 1] : null;
             return cs.FirstOrDefault(c => c.Id == q) ?? cs.FirstOrDefault(c => string.Equals(c.Nome?.Trim(), q.Trim(), StringComparison.OrdinalIgnoreCase))
                 ?? cs.FirstOrDefault(c => c.Fonte == q);
@@ -192,21 +270,22 @@ namespace MiguelAngelusCast.Motor
         public void NovaCena(string nome, string fonte, bool preencher, string id) => Fazer(() =>
         {
             if (Cena(id) != null) return;
-            Cfg.Cenas.Add(new CenaCfg { Id = id, Nome = string.IsNullOrWhiteSpace(nome) ? "Cena" : nome.Trim(), Fonte = fonte, Preencher = preencher });
+            Cfg.Cenas.Add(new CenaCfg { Id = id, Nome = string.IsNullOrWhiteSpace(nome) ? "Cena" : nome.Trim(), Fonte = fonte, Preencher = preencher, Perfil = (fonte ?? "").StartsWith("capa:") ? "" : PerfilLocal.Atual });   // (0.1.37) cena nova fica no perfil deste computador
             Salvar(); Avisar();
         });
         public void ApagarCena(string id) => Fazer(() =>
         {
             if (id == Cfg.Programa || id == para) return;                // a que está no ar não sai
             Cfg.Cenas.RemoveAll(c => c.Id == id);
-            if (Cfg.Preview == id) Cfg.Preview = Cfg.Cenas.FirstOrDefault()?.Id;
+            if (Cfg.Preview == id) Cfg.Preview = CenasVisiveis().FirstOrDefault()?.Id ?? Cfg.Cenas.FirstOrDefault()?.Id;
             desenhadas.Remove(id);
             LimparFontes(); Salvar(); Avisar();
         });
         public void Mover(string id, int delta) => Fazer(() =>
         {
-            int i = Cfg.Cenas.FindIndex(c => c.Id == id), j = i + delta;
-            if (i < 0 || j < 0 || j >= Cfg.Cenas.Count) return;
+            int i = Cfg.Cenas.FindIndex(c => c.Id == id), j = i + Math.Sign(delta);
+            while (j >= 0 && j < Cfg.Cenas.Count && !PerfilLocal.Mostra(Cfg.Cenas[j])) j += Math.Sign(delta);   // (0.1.37) pula as cenas de outro perfil
+            if (i < 0 || delta == 0 || j < 0 || j >= Cfg.Cenas.Count) return;
             (Cfg.Cenas[i], Cfg.Cenas[j]) = (Cfg.Cenas[j], Cfg.Cenas[i]);
             Salvar(); Avisar();
         });
@@ -216,7 +295,12 @@ namespace MiguelAngelusCast.Motor
             int i = Cfg.Cenas.FindIndex(c => c.Id == id);
             if (i < 0) return;
             var c = Cfg.Cenas[i]; Cfg.Cenas.RemoveAt(i);
-            Cfg.Cenas.Insert(Math.Clamp(pos, 0, Cfg.Cenas.Count), c);
+            // (0.1.37) "pos" conta só as cenas deste perfil: põe antes da que está nessa posição na tela
+            var vis = Cfg.Cenas.Where(PerfilLocal.Mostra).ToList();
+            int real = pos <= 0 ? (vis.Count > 0 ? Cfg.Cenas.IndexOf(vis[0]) : 0)
+                     : pos >= vis.Count ? (vis.Count > 0 ? Cfg.Cenas.IndexOf(vis[^1]) + 1 : Cfg.Cenas.Count)
+                     : Cfg.Cenas.IndexOf(vis[pos]);
+            Cfg.Cenas.Insert(Math.Clamp(real, 0, Cfg.Cenas.Count), c);
             Salvar(); Avisar();
         });
         // (0.1.7) botão direito na cena: duplicar (leva tudo: fonte, camadas, fundo, posições) e renomear
@@ -231,7 +315,7 @@ namespace MiguelAngelusCast.Motor
                 Id = "c" + DateTime.Now.Ticks.ToString("x"), Nome = nome, Fonte = o.Fonte, Preencher = o.Preencher,
                 Ret = o.Ret?.ToArray(), SemSobrepor = o.SemSobrepor, Som = o.Som?.Select(s => s.Copia()).ToList(),
                 Camera = o.Camera, Ptz = o.Ptz?.Copia(), Rastreio = o.Rastreio, Pessoa = o.Pessoa,
-                PtzFim = o.PtzFim?.Copia(), MovVel = o.MovVel, MovVaiVolta = o.MovVaiVolta,
+                PtzFim = o.PtzFim?.Copia(), MovVel = o.MovVel, MovVaiVolta = o.MovVaiVolta, Perfil = o.Perfil,
                 Camadas = o.Camadas.Select(k => new Camada
                 {
                     Id = "k" + Guid.NewGuid().ToString("N").Substring(0, 8), Nome = k.Nome, Fonte = k.Fonte, X = k.X, Y = k.Y, L = k.L, A = k.A,
@@ -339,7 +423,7 @@ namespace MiguelAngelusCast.Motor
             {
                 if (string.IsNullOrWhiteSpace(t?.Chave)) continue;
                 var id = "trn-" + t.Chave.Trim(); manter.Add(id);
-                var c = Cena(id); if (c == null) { c = new CenaCfg { Id = id }; Cfg.Cenas.Add(c); }
+                var c = Cena(id); if (c == null) { c = new CenaCfg { Id = id, Perfil = PerfilLocal.Atual }; Cfg.Cenas.Add(c); }   // (0.1.37) no perfil de quem montou
                 c.Nome = "🎓 " + (string.IsNullOrWhiteSpace(t.Nome) ? t.Chave : t.Nome.Trim());
                 c.SemSobrepor = true; c.Ret = null; c.Camadas = new List<Camada>();
                 if (t.Tipo == "eu") { c.Fonte = string.IsNullOrWhiteSpace(eu) ? "barras" : fundoAntes != null ? "recorte:" + fundoAntes + "|" + eu : eu; c.Preencher = true; Marcas(c, false); }
@@ -397,7 +481,7 @@ namespace MiguelAngelusCast.Motor
             CenaCfg Pegar(string id, string nome)
             {
                 manter.Add(id);
-                var c = Cena(id); if (c == null) { c = new CenaCfg { Id = id }; Cfg.Cenas.Add(c); }
+                var c = Cena(id); if (c == null) { c = new CenaCfg { Id = id, Perfil = PerfilLocal.Atual }; Cfg.Cenas.Add(c); }   // (0.1.37) no perfil de quem montou
                 c.Nome = "🎙 " + nome; c.SemSobrepor = true; c.Ret = null; c.Camadas = new List<Camada>();
                 return c;
             }
@@ -554,14 +638,15 @@ namespace MiguelAngelusCast.Motor
 
         void Avisar()
         {
-            foreach (var c in Cfg.Cenas) if (c.Fonte != null && !c.Fonte.StartsWith("ndi:")) FontePara(c.Fonte);   // as leves já ficam prontas
+            foreach (var c in CenasVisiveis()) if (c.Fonte != null && !c.Fonte.StartsWith("ndi:") && !c.Fonte.StartsWith("webcam:")) FontePara(c.Fonte);   // as leves já ficam prontas
             string Est(string spec) => fontes.TryGetValue(spec ?? "", out var f) ? f.Estado : "";
             var e = new
             {
                 tipo = "estado",
-                cenas = Cfg.Cenas.Select(c => new
+                perfil = PerfilLocal.Atual, perfis = PerfilLocal.Nomes,   // (0.1.37)
+                cenas = CenasVisiveis().Select(c => new
                 {
-                    id = c.Id, nome = c.Nome, fonte = c.Fonte, preencher = c.Preencher, estado = Est(c.Fonte),
+                    id = c.Id, nome = c.Nome, fonte = c.Fonte, preencher = c.Preencher, estado = Est(c.Fonte), perfilCena = c.Perfil ?? "",
                     ret = c.Ret, semSobrepor = c.SemSobrepor,
                     camera = c.Camera ?? "", ptz = c.Ptz == null ? null : new { quando = c.Ptz.Quando, texto = c.Ptz.Texto() }, ptzFim = c.PtzFim == null ? null : new { quando = c.PtzFim.Quando, texto = c.PtzFim.Texto() }, movVel = c.MovVel, movVaiVolta = c.MovVaiVolta,rastreio = c.Rastreio ?? "", pessoa = c.Pessoa ?? "",
                     som = c.Som?.Select(s => new { tipo = s.Tipo, dispositivo = s.Dispositivo, nome = s.Nome, volumeDb = s.VolumeDb, ligada = s.Ligada }), camadas = (c.Camadas ?? new List<Camada>()).Select(Js), estCamadas = (c.Camadas ?? new List<Camada>()).Select(k => Est(k.Fonte))
@@ -597,8 +682,9 @@ namespace MiguelAngelusCast.Motor
         }
         void LimparFontes()
         {
-            var usadas = new HashSet<string>(Cfg.Cenas.Select(c => c.Fonte ?? "barras")
-                .Concat(Cfg.Cenas.SelectMany(c => c.Camadas ?? new List<Camada>()).Select(k => k.Fonte))
+            var vis = CenasVisiveis();   // (0.1.37) as cenas de outro perfil não abrem câmeras
+            var usadas = new HashSet<string>(vis.Select(c => c.Fonte ?? "barras")
+                .Concat(vis.SelectMany(c => c.Camadas ?? new List<Camada>()).Select(k => k.Fonte))
                 .Concat(Cfg.Sobrepor.Select(k => k.Fonte))
                 .SelectMany(s => s != null && s.StartsWith("recorte:") && s.Contains('|') ? new[] { s, s.Substring(s.IndexOf('|') + 1) } : new[] { s }));   // a câmera de dentro do recorte
             foreach (var k in fontes.Keys.Where(k => !usadas.Contains(k)).ToList()) { lidas.Remove(fontes[k]); pms.Remove(fontes[k]); ampliados.Remove(fontes[k]); fontes[k].Dispose(); fontes.Remove(k); }
@@ -749,6 +835,17 @@ namespace MiguelAngelusCast.Motor
                     // monitores a cada 2 quadros (15 q/s bastam para a tela)
                     // (0.1.35) janela principal minimizada: não desenha prévia nem miniaturas (no teste do Meet de 15/12 a tela pesava ~24%)
                     if (TelaOculta) { }
+                    // (0.1.37) alívio: a prévia (uma 2ª cena inteira montada) e as miniaturas param; o programa segue na tela, mais devagar.
+                    // Se a prévia é a mesma cena do programa, ela sai de graça (a imagem já está pronta).
+                    else if (Aliviar)
+                    {
+                        if (n % 4 == 0 && Monitores != IntPtr.Zero)
+                        {
+                            if (Cfg.Preview == Cfg.Programa && relTrans == null) Desenho.Monitor(pg, (byte*)Monitores, ML, MA);
+                            Desenho.Monitor(pg, (byte*)Monitores + ML * MA * 4, ML, MA);
+                            MonitoresProntos?.Invoke(n);
+                        }
+                    }
                     else if (n % 2 == 0 && Monitores != IntPtr.Zero)
                     {
                         var pv = Desenhar(Cfg.Preview);
@@ -760,11 +857,11 @@ namespace MiguelAngelusCast.Motor
                     // (com 10 cenas, cada uma se atualiza 3 vezes por segundo); desligadas nos Ajustes, nada é feito
                     else if (Cfg.Miniaturas && Monitores != IntPtr.Zero && relTrans == null)
                     {
-                        int total = Math.Min(Cfg.Cenas.Count, MiniMax);
+                        var visM = CenasVisiveis(); int total = Math.Min(visM.Count, MiniMax);
                         for (int k = 0; k < Math.Min(2, total); k++)
                         {
                             int i = proxMini++ % total;
-                            var c = Cfg.Cenas[i];
+                            var c = visM[i];
                             var img = Desenhar(c.Id);
                             Desenho.Miniatura(img, (byte*)Monitores + ML * MA * 4 * 2 + i * MiniL * MiniA * 4, MiniL, MiniA);
                         }

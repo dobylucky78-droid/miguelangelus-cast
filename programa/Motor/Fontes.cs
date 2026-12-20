@@ -82,13 +82,13 @@ namespace MiguelAngelusCast.Motor
                         if (f.nome == null) f = cand.FirstOrDefault();
                     }
                 }
-                if (f.nome != null) { rx = new Ndi.Receptor(f.origem, "MiguelAngelus Cast"); Estado = "conectando"; Registro.Info("NDI: recebendo " + f.nome + (f.nome == nome ? "" : " (a cena pedia " + nome + ")")); }
+                if (f.nome != null) { rx = Ndi.Obter(f.origem, "MiguelAngelus Cast"); Estado = "conectando"; Registro.Info("NDI: recebendo " + f.nome + (f.nome == nome ? "" : " (a cena pedia " + nome + ")")); }
                 else Estado = Ndi.Erro ?? "procurando";
             }
             if (rx != null && rx.Pegar(img, ref ultimo)) { Seq++; Estado = telao && img.L == 320 && img.A == 180 ? TelaoFechado : "ok"; }
             return img;
         }
-        public override void Dispose() { rx?.Dispose(); rx = null; }
+        public override void Dispose() { Ndi.Soltar(rx); rx = null; }
     }
 
     // Barras coloridas com um quadradinho andando e o relógio: mostra se o vídeo está fluido, sem precisar de câmera

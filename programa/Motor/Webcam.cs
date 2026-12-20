@@ -62,6 +62,20 @@ namespace MiguelAngelusCast.Motor
 
         bool Pedida(int ms) => Environment.TickCount64 - Interlocked.Read(ref ultimoPedido) < ms;
 
+        // (0.1.37) a câmera aparece na lista do Windows? A lista é lida ao abrir o Cast e quando se clica em
+        // "Procurar equipamentos" nos Ajustes (pedido do usuário em 20/12/2026: nada de ficar procurando o tempo todo).
+        static volatile List<string> listaEquip;
+        public static List<string> Equipamentos(bool procurarDeNovo = false)
+        {
+            if (listaEquip == null || procurarDeNovo)
+            {
+                listaEquip = DShow.Cameras();
+                Registro.Info("equipamentos: câmeras USB " + (listaEquip.Count == 0 ? "— nenhuma" : string.Join(", ", listaEquip)));
+            }
+            return listaEquip;
+        }
+        bool Instalada() => Equipamentos().Any(c => string.Equals(c, nome, StringComparison.OrdinalIgnoreCase));
+
         void Laco()
         {
             bool comTamanho = true; int falhas = 0;
@@ -69,6 +83,16 @@ namespace MiguelAngelusCast.Motor
             {
                 if (!Pedida(10000)) { if (Estado != "em espera") Estado = "em espera"; Thread.Sleep(200); continue; }
                 if (!System.IO.File.Exists(Transmissor.Ffmpeg)) { Estado = "FFmpeg não encontrado"; Thread.Sleep(2000); continue; }
+                // (0.1.37) Missa de 20/12/2026: a cena pedia uma PIXY que não existe no computador da igreja e o FFmpeg era aberto
+                // e falhava a cada ~10 s a Missa inteira. Câmera fora da lista do Windows: não abre nada até alguém clicar em
+                // "Procurar equipamentos" nos Ajustes (ou abrir o Cast de novo).
+                if (!Instalada())
+                {
+                    const string fora = "câmera não conectada a este computador (Ajustes → Procurar equipamentos)";
+                    if (Estado != fora) { Estado = fora; Registro.Info("webcam " + nome + ": não está conectada a este computador; não vou tentar abrir"); }
+                    Thread.Sleep(1000);
+                    continue;
+                }
                 Estado = "abrindo";
                 bool chegou = Rodar(comTamanho);
                 if (parar) break;
@@ -488,6 +512,6 @@ namespace MiguelAngelusCast.Motor
             return Set(e.grupo, e.prop, f.Padrao, f.PodeAuto);
         });
 
-        public static List<string> Lista() => DShow.Cameras();
+        public static List<string> Lista() => FonteWebcam.Equipamentos(true);   // (0.1.37) quem lista também atualiza a lista dos equipamentos
     }
 }

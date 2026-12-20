@@ -128,7 +128,7 @@ namespace MiguelAngelusCast.Motor
         // ---------- ligar a entrada escolhida ----------
         public void Aplicar()
         {
-            Parar(); medirTaxa = true;
+            Parar(); medirTaxa = true; abertaEm = Environment.TickCount64;
             var id = Cfg.Dispositivo ?? "";
             if (id == "") { Estado = "sem som"; NomeAtual = ""; return; }
             NomeAtual = id.StartsWith("asio:") ? id.Substring(5) : "";
@@ -261,6 +261,7 @@ namespace MiguelAngelusCast.Motor
         // escolhe os canais e o ganho; converte para 48 kHz; nivela, limita, mede, mudo e guarda no anel
         void Misturar(float[] src, int quadros, int ch, int[] sel)
         {
+            ultDado = Environment.TickCount64;   // (0.1.37) vigia da entrada
             int a = Math.Clamp(sel[0], 0, ch - 1), b = sel.Length > 1 ? Math.Clamp(sel[1], 0, ch - 1) : a;
             float g = (float)Math.Pow(10, Cfg.GanhoDb / 20);
             var st = new float[quadros * 2];
@@ -375,6 +376,8 @@ namespace MiguelAngelusCast.Motor
         // Cada bloco de 10 ms que sai vai para quem está ouvindo. Fora do ar ninguém lê o som: aí a "bomba" lê a mesma
         // mistura no mesmo ritmo, enquanto houver alguém ouvindo (e para sozinha quando a live/gravação começa a ler).
         public event Action<float[], int> Saiu;
+        public event Action<float[], int> SaiuSemMesa;   // (0.1.37) vídeos + entradas extras, sem a mesa (saída NDI)
+        float[] soSemMesa = new float[0];
         readonly object travaLer = new object(); long ultLerTx; bool foneLendo;
         int ouvintes; Thread bomba;
         void Avisar(float[] s, int n) { var h = Saiu; if (h == null) return; try { h(s, n); } catch (Exception e) { Registro.Erro("ouvir a transmissão", e); } }
@@ -429,13 +432,23 @@ namespace MiguelAngelusCast.Motor
                 }
             }
             bool somou = false;
+            // (0.1.37) só os vídeos e as entradas extras, sem a mesa: vai pela saída NDI para o OBS (a mesa chega lá direto)
+            var hSo = SaiuSemMesa; if (hSo != null) { if (soSemMesa.Length < n) soSemMesa = new float[n]; Array.Clear(soSemMesa, 0, n); }
             if (video)
             {
                 if (somVideo.Length < n) somVideo = new float[n];
                 Array.Clear(somVideo, 0, n);
                 float g = (float)Math.Pow(10, Math.Clamp(Cfg.VolumeVideoDb, -30, 12) / 20);
                 foreach (var v in FonteVideo.Ativas.Keys) v.SomarSom(somVideo, quadros, g);
-                if (!Mudo) { for (int i = 0; i < n; i += 2) { float gv = rVideo.Proximo(); dst[i] += somVideo[i] * gv; dst[i + 1] += somVideo[i + 1] * gv; } somou = true; }
+                if (!Mudo)
+                {
+                    for (int i = 0; i < n; i += 2)
+                    {
+                        float gv = rVideo.Proximo(); dst[i] += somVideo[i] * gv; dst[i + 1] += somVideo[i + 1] * gv;
+                        if (hSo != null) { soSemMesa[i] += somVideo[i] * gv; soSemMesa[i + 1] += somVideo[i + 1] * gv; }
+                    }
+                    somou = true;
+                }
             }
             // entradas extras da cena (som do computador, microfone USB…)
             EntradaExtra[] lista; lock (travaExtras) lista = extras.Values.ToArray();
@@ -445,9 +458,14 @@ namespace MiguelAngelusCast.Motor
                 if (somExtra.Length < n) somExtra = new float[n];
                 e.Ler(somExtra, quadros);
                 if (Mudo || (r.Parada && r.Atual == 0f)) { for (int i = 0; i < n; i += 2) r.Proximo(); continue; }
-                for (int i = 0; i < n; i += 2) { float g = r.Proximo(); dst[i] += somExtra[i] * g; dst[i + 1] += somExtra[i + 1] * g; }
+                for (int i = 0; i < n; i += 2)
+                {
+                    float g = r.Proximo(); dst[i] += somExtra[i] * g; dst[i + 1] += somExtra[i + 1] * g;
+                    if (hSo != null) { soSemMesa[i] += somExtra[i] * g; soSemMesa[i + 1] += somExtra[i + 1] * g; }
+                }
                 somou = true;
             }
+            if (hSo != null) { try { hSo(soSemMesa, n); } catch (Exception e) { Registro.Erro("som para a saída NDI", e); } }
             if (somou)
                 // soma; acima de −1 dB entra um teto suave (o vídeo já vem masterizado, a mesa já passou pelo limitador)
                 for (int i = 0; i < n; i++)
@@ -579,6 +597,30 @@ namespace MiguelAngelusCast.Motor
                 picoE = picoD = 0; somaE = somaD = 0; nMedidas = 0;
                 return r;
             }
+        }
+
+        // ---------- (0.1.37) vigia da entrada ----------
+        // Missa de 20/12/2026: o som da live sumiu de vez e não voltou nem mexendo nos ajustes. Uma entrada USB/ASIO manda
+        // som o tempo todo (até o silêncio); se ficar 3 s sem mandar nada, ela travou: o Cast fecha e abre de novo sozinho.
+        long ultDado, abertaEm; DateTime proxReabrir;
+        public int Reaberturas { get; private set; }
+        public long MsSemSom => Environment.TickCount64 - Math.Max(ultDado, abertaEm);
+        // chamado a cada segundo (linha da tela); devolve um aviso quando reabriu
+        public string Vigiar()
+        {
+            var id = Cfg.Dispositivo ?? "";
+            if (id == "" || id.StartsWith("loop:")) return null;            // o som do computador só manda quando algo toca
+            bool parou = Estado.StartsWith("a entrada parou");
+            bool mudo = (captura != null || asio != null) && MsSemSom > 3000;
+            bool fechada = captura == null && asio == null && Estado.StartsWith("não abriu");
+            if (!parou && !mudo && !fechada) return null;
+            if (DateTime.Now < proxReabrir) return null;
+            proxReabrir = DateTime.Now.AddSeconds(fechada ? 30 : 10);
+            var motivo = parou ? Estado : fechada ? Estado : $"a entrada ficou {MsSemSom / 1000} s sem mandar som";
+            Registro.Info($"som: {motivo} — reabrindo a entrada sozinho");
+            Aplicar();
+            Reaberturas++;
+            return Estado == "ok" ? $"🔊 O som da mesa tinha parado de chegar ({motivo}) e o Cast reabriu a entrada sozinho." : null;
         }
 
         void Parar()

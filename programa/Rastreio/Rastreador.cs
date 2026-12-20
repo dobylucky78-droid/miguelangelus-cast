@@ -46,6 +46,7 @@ namespace MiguelAngelusCast.Rastreio
         volatile bool real, seguir = true, analisar = true, inverter;
         volatile int maxPan = 8, maxTilt = 6, zonaPct = 14;
         public bool Real => real; public bool Seguir => seguir; public bool Analisar => analisar;
+        public static volatile bool Folga;   // (0.1.37) ligado pelo Fôlego quando o processador aperta
 
         // estado da análise
         float[] cadastro; int coletar; readonly List<float[]> coletados = new List<float[]>();
@@ -267,7 +268,7 @@ namespace MiguelAngelusCast.Rastreio
                     if (r == null || (!analisar && !rapido) || (!rapido && t0 < proximo)) { Thread.Sleep(4); continue; }
                     r.Querer = true;
                     if (!r.Pegar(ref img, out int w, out int h, ref ultimo)) { Thread.Sleep(2); continue; }
-                    proximo = t0 + 0.1; largura = w; altura = h; analisadoEm = t0;
+                    proximo = t0 + (Folga ? 0.33 : 0.1); largura = w;   // (0.1.37) processador no limite: 3 análises por segundo em vez de 10 altura = h; analisadoEm = t0;
                     double dt = ultimoT == 0 ? 0 : Math.Min(0.25, t0 - ultimoT); ultimoT = t0;
                     float mov = Movimento(img, w, h);
 

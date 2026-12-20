@@ -1140,6 +1140,20 @@
       <div class="pn" data-sec="transmissao" hidden>
         <h2 style="margin:0 0 4px">Transmissão e gravação</h2>
         <p class="dica" style="margin:0 0 12px">As chaves ficam criptografadas pelo Windows, só neste computador e nesta conta. Depois de salvas, não aparecem mais (só os 4 últimos caracteres) e não vão para o backup.</p>
+        <div class="pn" style="margin-bottom:14px">
+          <div class="rot"><span>📡 Saída NDI para o OBS</span><label class="chk"><input type="checkbox" id="ajNdiSaida"> ligada</label></div>
+          <p class="dica" style="margin:0 0 6px">A imagem do <b>Programa</b> sai pela rede como a fonte NDI <b id="ajNdiNome"></b>. No OBS: + → <b>NDI Source</b> (plugin DistroAV) → escolha essa fonte. Vão a imagem e o som dos <b>vídeos</b> (e das entradas extras das cenas). O som da <b>mesa</b> não vai por aqui: no OBS ele continua entrando direto da mesa, como hoje, para não dobrar. Com a saída ligada, não é preciso transmitir pelo Cast.</p>
+          <p class="dica" id="ajNdiEstado"></p>
+        </div>
+        <div class="pn" style="margin-bottom:14px">
+          <div class="rot"><span>🔌 Equipamentos deste computador</span><button type="button" id="ajEquip">Procurar equipamentos</button></div>
+          <label style="display:block;margin:0 0 6px">Perfil deste computador
+            <select id="ajPerfil" title="Cada computador mostra só as cenas do seu perfil (mais as marcadas para Casa e Igreja). Para mudar onde uma cena aparece: botão direito na cena.">
+              <option value="Casa">🏠 Casa</option><option value="Igreja">⛪ Igreja</option>
+            </select></label>
+          <p class="dica" style="margin:0 0 6px">O Cast confere as câmeras USB ao abrir. Câmera que não está ligada a este computador não é aberta (as cenas que a usam ficam sem ela, sem pesar o processador). Ligou uma câmera depois? Clique em Procurar.</p>
+          <p class="dica" id="ajEquipLista"></p>
+        </div>
         <div class="pn" style="margin-bottom:14px" id="ytConta">
           <div class="rot"><span>Conta do YouTube</span><span class="dica" id="ytCanal"></span></div>
           <p class="dica" style="margin:0 0 8px">Com a conta do canal conectada, o Cast cria a live agendada com o título, a hora e a capa de miniatura, e liga a chave sozinho (uma chave própria, "MiguelAngelus Cast", que não mexe nas do OBS). A live entra no ar quando você inicia a transmissão e termina quando você encerra.</p>

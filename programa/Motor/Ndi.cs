@@ -81,26 +81,76 @@ namespace MiguelAngelusCast.Motor
         }
 
         // Recebe uma fonte e guarda sempre o quadro mais novo (BGRA). Cor 0 = BGRX/BGRA; banda 100 = qualidade total.
+        // (0.1.37) Missa de 20/12/2026 (i3-10100F no limite): uma fonte NDI conectada continuava recebendo e decodificando
+        // para sempre, mesmo fora das cenas no ar e na prévia; e duas cenas com nomes diferentes que caíam na mesma fonte
+        // (as letras de SJO_SACRISTIA e de DESKTOP-NILQ66C, que não existe lá) abriam dois receptores da mesma fonte.
+        // Agora: um receptor por fonte (compartilhado) e, sem ninguém pedindo quadros por 20 s, ele se desliga sozinho
+        // (o último quadro fica guardado) e volta ao ser pedido de novo.
+        static readonly Dictionary<string, Receptor> compartilhados = new Dictionary<string, Receptor>();
+        public static Receptor Obter(Origem o, string nomeReceptor)
+        {
+            var chave = Marshal.PtrToStringUTF8(o.nome) ?? "";
+            lock (compartilhados)
+            {
+                if (compartilhados.TryGetValue(chave, out var r)) { r.usos++; return r; }
+                r = new Receptor(o, nomeReceptor) { chave = chave, usos = 1 };
+                compartilhados[chave] = r; return r;
+            }
+        }
+        public static void Soltar(Receptor r)
+        {
+            if (r == null) return;
+            lock (compartilhados)
+            {
+                if (--r.usos > 0) return;
+                if (r.chave != null && compartilhados.TryGetValue(r.chave, out var x) && x == r) compartilhados.Remove(r.chave);
+            }
+            r.Dispose();
+        }
+
         public sealed class Receptor : IDisposable
         {
             IntPtr recv; readonly Thread laco; volatile bool rodando = true;
             readonly object trava = new object();
             byte[] buf = Array.Empty<byte>(); int w, h; long seq; bool alfa;
             public long Recebidos;
+            internal string chave; internal int usos;
+            readonly string fonteNome, fonteUrl, nomeReceptor;
+            long ultimoUso = Environment.TickCount64;
+            const int OciosoMs = 20000;
 
             public Receptor(Origem o, string nomeReceptor)
             {
-                var nome = Marshal.StringToHGlobalAnsi(nomeReceptor);
-                var c = new RecvCreate { fonte = o, cor = 0, banda = 100, campos = false, nome = nome };
-                recv = NDIlib_recv_create_v3(ref c);
+                // guarda os nomes: a estrutura da busca do NDI pode mudar depois, e o receptor precisa reabrir sozinho
+                fonteNome = Marshal.PtrToStringUTF8(o.nome); fonteUrl = o.url == IntPtr.Zero ? null : Marshal.PtrToStringUTF8(o.url);
+                this.nomeReceptor = nomeReceptor;
+                Abrir();
                 laco = new Thread(Rodar) { IsBackground = true, Name = "ndi " + nomeReceptor };
                 laco.Start();
             }
 
+            void Abrir()
+            {
+                IntPtr pn = Marshal.StringToCoTaskMemUTF8(fonteNome ?? ""), pu = fonteUrl == null ? IntPtr.Zero : Marshal.StringToCoTaskMemUTF8(fonteUrl), nome = Marshal.StringToHGlobalAnsi(nomeReceptor);
+                try
+                {
+                    var c = new RecvCreate { fonte = new Origem { nome = pn, url = pu }, cor = 0, banda = 100, campos = false, nome = nome };
+                    recv = NDIlib_recv_create_v3(ref c);   // o NDI copia os textos
+                }
+                finally { Marshal.FreeCoTaskMem(pn); if (pu != IntPtr.Zero) Marshal.FreeCoTaskMem(pu); Marshal.FreeHGlobal(nome); }
+            }
+
             void Rodar()
             {
+                bool pausado = false;
                 while (rodando)
                 {
+                    if (Environment.TickCount64 - Interlocked.Read(ref ultimoUso) > OciosoMs)
+                    {
+                        if (recv != IntPtr.Zero) { NDIlib_recv_destroy(recv); recv = IntPtr.Zero; pausado = true; Registro.Info("NDI: " + fonteNome + " fora do ar e da prévia — recepção pausada (volta sozinha)"); }
+                        Thread.Sleep(100); continue;
+                    }
+                    if (recv == IntPtr.Zero) { Abrir(); if (pausado) { pausado = false; Registro.Info("NDI: " + fonteNome + " — recepção retomada"); } }
                     var q = new QuadroVideo();
                     if (NDIlib_recv_capture_v2(recv, ref q, IntPtr.Zero, IntPtr.Zero, 200) != 1) continue;
                     lock (trava)
@@ -119,6 +169,7 @@ namespace MiguelAngelusCast.Motor
             // copia o quadro mais novo para "destino", se chegou um novo desde "ultimo"
             public bool Pegar(Imagem destino, ref long ultimo)
             {
+                Interlocked.Exchange(ref ultimoUso, Environment.TickCount64);
                 lock (trava)
                 {
                     if (seq == ultimo || w == 0) return false;

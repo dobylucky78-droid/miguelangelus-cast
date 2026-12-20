@@ -43,6 +43,7 @@ namespace MiguelAngelusCast.Motor
         public string GravarAuto { get; set; }
         public int GravarAntesMin { get; set; } = 5;
         public bool QualidadeAuto { get; set; } = true;   // (0.1.23) baixa a taxa sozinho se o YouTube/computador não derem conta
+        public bool NdiSaida { get; set; }                // (0.1.37) a imagem do programa sai por NDI (para o OBS)
         // (0.1.25) resolução do que sai (live E gravações: o codificador é um só): 1080 ou 720. A mesa continua em 1080p.
         // Missa de 29/11/2026 19h: OpenH264 a 1800 kbps em 1080p deixou o som perfeito mas a imagem borrada; 720p na mesma taxa fica nítido.
         public int AlturaSaida { get; set; } = 1080;
@@ -69,6 +70,7 @@ namespace MiguelAngelusCast.Motor
         int L, A, Qps;
         Process cod; Thread escritor, leitor, erros;
         volatile bool codRodando;
+        public bool Codificando => codRodando;   // (0.1.37) para o Fôlego
         byte[] yuvPronto, yuvTrab; volatile bool temQuadro;
         readonly Dictionary<string, Retransmissor> rets = new Dictionary<string, Retransmissor>();
         public bool AoVivo { get; private set; }
@@ -473,15 +475,38 @@ namespace MiguelAngelusCast.Motor
 
         Stopwatch relogioCod; volatile string ultimaLinhaCod;
 
+        // ---------- (0.1.37) vigia do som da transmissão ----------
+        // Missa de 20/12/2026: o som sumiu da live e não voltou. Se o som parar de ir para o codificador por 5 s (o fio do
+        // áudio fechou, travou ou nem abriu), reinicia o codificador como na troca de kbps (~3 s; os destinos reconectam).
+        long ultAudio; DateTime proxVigia;
+        public int ReiniciosDoSom { get; private set; }
+        public string Vigiar()
+        {
+            if (!codRodando || relogioCod == null || relogioCod.ElapsedMilliseconds < 20000) return null;
+            bool morto = escritorAudio == null || !escritorAudio.IsAlive;
+            long parado = Environment.TickCount64 - ultAudio;
+            if (!morto && parado < 5000) return null;
+            if (DateTime.Now < proxVigia) return null;
+            proxVigia = DateTime.Now.AddSeconds(60);
+            var motivo = morto ? "o fio do som para o codificador fechou" : $"o som ficou {parado / 1000} s sem ir para o codificador";
+            Registro.Info($"som da transmissão: {motivo} — reiniciando o codificador");
+            string erro;
+            lock (trava) { if (!codRodando) return null; erro = Reiniciar(); }
+            ReiniciosDoSom++;
+            return erro == null ? $"🔊 O som tinha parado de ir para a transmissão ({motivo}). O Cast reiniciou o codificador sozinho (~3 s)."
+                                : "⚠ O som parou de ir para a transmissão e o codificador não reabriu: " + erro;
+        }
+
         // áudio no mesmo relógio do vídeo: blocos de 10 ms; se a entrada atrasa, completa com silêncio
         void EscreverAudio()
         {
             const int bloco = Som.Taxa / 100;
             var amostras = new float[bloco * 2]; var bytes = new byte[bloco * 8];
             var cano = canoAudio; var rel = relogioCod; int g = geracao;
+            ultAudio = Environment.TickCount64;
             try { if (!cano.WaitForConnectionAsync().Wait(15000)) { Registro.Info("o codificador não abriu o áudio"); return; } }
             catch (Exception e) { if (codRodando && g == geracao) Registro.Erro("cano de áudio", e); return; }
-            Som?.Esvaziar();
+            Som?.Esvaziar(); ultAudio = Environment.TickCount64;
             long n = 0;
             while (codRodando && g == geracao)
             {
@@ -491,7 +516,7 @@ namespace MiguelAngelusCast.Motor
                 if (agora < alvo) { Thread.Sleep(Math.Max(1, (int)(alvo - agora))); continue; }
                 if (Som != null) Som.Ler(amostras, bloco); else Array.Clear(amostras, 0, amostras.Length);
                 Buffer.BlockCopy(amostras, 0, bytes, 0, bytes.Length);
-                try { cano.Write(bytes, 0, bytes.Length); }
+                try { cano.Write(bytes, 0, bytes.Length); ultAudio = Environment.TickCount64; }
                 catch (Exception e) { if (codRodando && g == geracao) Registro.Erro("escrever áudio", e); break; }
                 n++;
             }
