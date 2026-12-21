@@ -2101,6 +2101,7 @@ namespace MiguelAngelusCast
                             }
                         if (m.TryGetProperty("brasao", out var gb) && gb.ValueKind == JsonValueKind.True) ext.Brasao = Capa.Cfg.Marca1;
                         ext.Caber3Min = m.TryGetProperty("caber", out var gc) && gc.ValueKind == JsonValueKind.True;
+                        ext.SomMs = m.TryGetProperty("somMs", out var gs) && gs.ValueKind == JsonValueKind.Number ? Math.Clamp((int)Math.Round(gs.GetDouble()), -1000, 1000) : 0;
                         Cortes.Gerar(f, ini, fim, CodPosMissa(), (saidaArq, erro) => Na(() => { EnviarCortesLista(); if (saidaArq != null) System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + saidaArq + "\""); }), () => Na(() => { Enviar(saida.Estado()); EnviarCortesLista(); }), musArq, Num("volume", 15), Vinheta("abertura"), Vinheta("encerramento"), ext);
                         break;
                     }

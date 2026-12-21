@@ -338,6 +338,9 @@ namespace MiguelAngelusCast.Motor
             public List<NomeTela> Nomes = new();
             public string Brasao;          // arquivo do brasão (null = sem)
             public bool Caber3Min;
+            // (0.1.38) sincronia: ms que o som é ADIANTADO em relação à imagem (+150 = a imagem vinha antes da fala);
+            // a legenda acompanha o som (a transcrição foi feita pelo som)
+            public int SomMs;
         }
 
         public static void Gerar(string video, double ini, double fim, string cod, Action<string, string> pronto, Action mudou, string musica = null, int volumePct = 15, string abertura = null, string encerramento = null, Extras ex = null)
@@ -381,6 +384,9 @@ namespace MiguelAngelusCast.Motor
         static string FazerCorte(string video, double ini, double fim, string cod, CancellationToken ct, Action mudou, string musica, int volumePct, string abertura, string encerramento, Extras ex)
         {
             if (fim - ini < 3) throw new Exception("trecho curto demais");
+            // (0.1.38) sincronia som × imagem: o som é lido de (ini + sinc); sem som antes do começo do arquivo
+            double sinc = Math.Clamp(ex.SomMs, -1000, 1000) / 1000.0;
+            if (ini + sinc < 0) sinc = -ini;
             var tr = Ler(video);
             var nome = Path.GetFileNameWithoutExtension(video).Replace(Vertical.Sufixo, "");
             var pasta = Path.Combine(Path.GetDirectoryName(video), "Cortes"); Directory.CreateDirectory(pasta);
@@ -417,7 +423,7 @@ namespace MiguelAngelusCast.Motor
                 foreach (var bl in blocos)
                 {
                     double t1 = t0 + (f.F - f.I) * bl.Length / total;
-                    double a = Math.Max(t0, ini) - ini, z = Math.Min(t1, fim) - ini;
+                    double a = Math.Max(0, Math.Max(t0, ini) - ini - sinc), z = Math.Min(t1, fim) - ini - sinc;
                     if (z - a > 0.15) ass.Append($"Dialogue: 0,{Tempo(a)},{Tempo(z)},Leg,,0,0,0,,{bl.Replace("{", "(").Replace("}", ")")}\n");
                     t0 = t1;
                 }
@@ -449,7 +455,8 @@ namespace MiguelAngelusCast.Motor
                 // (0.1.15) volume da voz no padrão das redes (~ -16 LUFS): mede o trecho e sobe por igual, com limitador (som da igreja costuma vir baixo)
                 double ganho = Math.Clamp(-16 - MedirLufs(video, ini, fim), -10, 30);
                 var ins = new StringBuilder($"-ss {ini.ToString("0.###", inv)} -to {fim.ToString("0.###", inv)} -i \"{video}\" ");
-                int n = 1, iMus = -1, iA = -1, iE = -1, iB = -1;
+                int n = 1, iMus = -1, iA = -1, iE = -1, iB = -1, iSom = 0;
+                if (Math.Abs(sinc) >= 0.005) { ins.Append($"-ss {(ini + sinc).ToString("0.###", inv)} -to {(fim + sinc).ToString("0.###", inv)} -i \"{video}\" "); iSom = n++; Registro.Info($"corte: som adiantado {sinc * 1000:0} ms"); }
                 if (temMus) { ins.Append($"-stream_loop -1 -i \"{musica}\" "); iMus = n++; }
                 if (A > 0) { ins.Append($"-t {fd(A)} -i \"{abertura}\" "); iA = n++; }
                 if (E > 0) { ins.Append($"-t {fd(E)} -i \"{encerramento}\" "); iE = n++; }
@@ -477,7 +484,7 @@ namespace MiguelAngelusCast.Motor
                 }
                 fc.Append($"[vj]{(vel > 1 ? $"setpts=PTS/{fd(vel)}," : "")}fade=t=in:st=0:d=0.3,fade=t=out:st={fd(d - 0.4)}:d=0.4,{norm}[vc];");
                 // voz: ganho e limitador, os mesmos pedaços com crossfade, a mesma velocidade
-                var afVoz = new StringBuilder($"[0:a]volume={fd(ganho)}dB,alimiter=limit=0.89:level=false,aformat=sample_rates=48000:channel_layouts=stereo");
+                var afVoz = new StringBuilder($"[{iSom}:a]volume={fd(ganho)}dB,alimiter=limit=0.89:level=false,aformat=sample_rates=48000:channel_layouts=stereo");
                 if (ped.Count == 1) afVoz.Append($",atrim={fd(ped[0].A)}:{fd(ped[0].B)},asetpts=PTS-STARTPTS");
                 else
                 {

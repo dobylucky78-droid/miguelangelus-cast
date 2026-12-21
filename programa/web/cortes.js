@@ -175,7 +175,7 @@ $('#ctGerar').onclick = () => {
     nomes.push({ nome, funcao: row.querySelector('.ctFn').value.trim(), t });
   }
   enviar({ tipo: 'corteGerar', arquivo: CT.arquivo, ini: CT.ini, fim: CT.fim, musica: $('#ctMusica').value, volume: +$('#ctVolume').value, abertura: $('#ctAbertura').value, encerramento: $('#ctEncerramento').value,
-    tirar, nomes, brasao: $('#ctBrasao').checked, caber: $('#ctCaber').checked });
+    tirar, nomes, brasao: $('#ctBrasao').checked, caber: $('#ctCaber').checked, somMs: Math.max(-1000, Math.min(1000, Math.round(+$('#ctSomMs').value || 0))) });
 };
 
 // (0.1.26, backlog 19) "Tirar do meio": "1:20,9-1:24,2; 2:05-2:07" ⇄ [[80.9, 84.2], [125, 127]]
@@ -235,6 +235,9 @@ $('#ctOuvir').onclick = () => {
 $('#ctMusicasPasta').onclick = () => enviar({ tipo: 'cortesMusicasPasta' });
 $('#ctVinhetasPasta').onclick = () => enviar({ tipo: 'cortesVinhetasPasta' });
 ['#ctAbertura', '#ctEncerramento'].forEach(id => $(id).onchange = () => ctLs(id, $(id).value));
+// (0.1.38) sincronia som × imagem nos cortes (pedido de 21/12: a imagem vinha ~150 ms antes da fala)
+$('#ctSomMs').value = ctLs('ctSomMs') || 150;
+$('#ctSomMs').onchange = () => ctLs('ctSomMs', String(Math.max(-1000, Math.min(1000, Math.round(+$('#ctSomMs').value || 0)))));
 
 // ---------- (0.1.16) publicar um corte ----------
 function ctPubAtualizar() {
