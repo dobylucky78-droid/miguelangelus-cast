@@ -256,6 +256,23 @@ namespace MiguelAngelusCast
             } while (pagina != null);
             return r;
         }
+        // (0.1.39) 📥 textos prontos das lives, que o Clara Mídias grava em "MiguelAngelus/Midias/lives-prontas.json"
+        // (só leitura; não cria nada). null = o Clara Mídias ainda não gravou.
+        public static async Task<string> LerLivesMidias()
+        {
+            async Task<string> Achar(string q)
+            {
+                using var d = await Json(() => new HttpRequestMessage(HttpMethod.Get, Api + "files?fields=files(id)&q=" + Uri.EscapeDataString(q)));
+                var l = d.RootElement.GetProperty("files");
+                return l.GetArrayLength() > 0 ? l[0].GetProperty("id").GetString() : null;
+            }
+            var raiz = await Achar($"name='MiguelAngelus' and mimeType='{TipoPasta}' and trashed=false and 'root' in parents");
+            if (raiz == null) return null;
+            var pm = await Achar($"name='Midias' and mimeType='{TipoPasta}' and trashed=false and '{raiz}' in parents");
+            if (pm == null) return null;
+            var arq = await Achar($"name='lives-prontas.json' and trashed=false and '{pm}' in parents");
+            return arq == null ? null : Encoding.UTF8.GetString(await Baixar(arq));
+        }
         static async Task<byte[]> Baixar(string id) => await (await Enviar(() => new HttpRequestMessage(HttpMethod.Get, Api + "files/" + id + "?alt=media"))).Content.ReadAsByteArrayAsync();
         static async Task<long> Subir(string nome, string id, byte[] dados)
         {

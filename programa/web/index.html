@@ -360,8 +360,10 @@
             <div class="ck">Título da live<span class="r" id="inTituloLive"></span></div>
             <div class="ck" id="inYt">Live no YouTube<span class="r" id="inYtR"><span class="dica">conecte a conta em Ajustes › Transmissão</span></span></div>
             <div id="inYtCriar" class="pn" style="margin:6px 0 0" hidden>
+              <div class="linha" style="align-items:center;gap:8px;margin-bottom:6px"><button class="peq" id="ytImportar" title="Título, descrição e tags que o Clara Mídias preparou para esta celebração (pela nuvem)">📥 Importar do Clara Mídias</button><span class="dica" id="ytImportarMsg" style="flex:1"></span></div>
               <label class="c2">Título<input id="ytTitulo" maxlength="100"></label>
               <label class="c2" style="margin-top:6px">Descrição <span class="dica">(fica guardada para as próximas; vazia = automática)</span><textarea id="ytDescricao" rows="4" style="width:100%;resize:vertical"></textarea></label>
+              <label class="c2" style="margin-top:6px">Tags <span class="dica">(separadas por vírgula; vêm do Clara Mídias)</span><input id="ytTags" maxlength="500"></label>
               <div class="linha" style="margin-top:6px">
                 <label class="c2">Quem vê<select id="ytPrivacidade"><option value="public">Pública</option><option value="unlisted">Não listada</option><option value="private">Privada</option></select></label>
           <label class="c2">Categoria<select id="ytCategoria" title="A categoria da live no YouTube. Para Missa: Organizações sem fins lucrativos e ativismo."></select></label>

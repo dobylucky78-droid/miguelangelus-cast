@@ -104,6 +104,7 @@ if (NO_APP) {
     else if (m.tipo === 'rede') renderRede(m);
     else if (m.tipo === 'miguel') { splashMiguel(m); renderMiguel(m); }
     else if (m.tipo === 'yt') renderYt(m);
+    else if (m.tipo === 'ytImportado') ytImportado(m);
     else if (m.tipo === 'ytChave') renderYtChave(m);
     else if (m.tipo === 'rtPessoas') { renderPessoas(m); PESSOAS = m.lista || []; if (!document.activeElement?.closest('#roLista')) renderRoLista(); }
     else if (m.tipo === 'sobre') { $('#soVersao').textContent = 'versão ' + m.versao; $('#soDados').textContent = m.dados; }
@@ -1465,6 +1466,7 @@ $('#inYtR').addEventListener('click', e => {
   const b = e.target.closest('[data-yt]'); if (!b) return; const dh = YT.daHora;
   if (b.dataset.yt === 'novo') {
     $('#ytTitulo').value = YT.tituloPadrao; $('#ytDescricao').value = YT.descricao || ''; $('#ytDescricao').placeholder = YT.descricaoPadrao;
+    $('#ytTags').value = ''; ytImportou = false; $('#ytImportarMsg').textContent = ''; $('#ytImportar').disabled = false;
     $('#ytPrivacidade').value = YT.privacidade || 'public';
     // (0.1.29) categoria da live
     const sc = $('#ytCategoria'); if (sc && YT.categorias && !sc.options.length) sc.innerHTML = '<option value="">a padrão do canal</option>' + YT.categorias.map(k => `<option value="${k.id}">${esc(k.nome)}</option>`).join('');
@@ -1477,15 +1479,28 @@ $('#inYtR').addEventListener('click', e => {
   else if (b.dataset.yt === 'capa' && dh) { if (confirm('Trocar a miniatura desta live pela capa atual?')) enviar({ tipo: 'ytMiniatura', id: dh.id }); }
 });
 $('#ytCancelar').onclick = () => $('#inYtCriar').hidden = true;
+// (0.1.39) 📥 título, descrição e tags que o Clara Mídias deixou na nuvem para esta celebração
+$('#ytImportar').onclick = () => { $('#ytImportar').disabled = true; $('#ytImportarMsg').textContent = 'Buscando na nuvem…'; enviar({ tipo: 'ytImportarMidias' }); };
+let ytImportou = false;
+function ytImportado(m) {
+  $('#ytImportar').disabled = false;
+  if (m.erro) { $('#ytImportarMsg').textContent = '⚠ ' + m.erro; return; }
+  if (m.titulo) $('#ytTitulo').value = m.titulo.slice(0, 100);
+  $('#ytDescricao').value = m.descricao || '';
+  $('#ytTags').value = m.tags || ''; ytImportou = true;
+  $('#ytImportarMsg').textContent = '✔ ' + (m.msg || 'Importado.');
+}
 $('#ytPrivacidade').onchange = () => enviar({ tipo: 'ytCfg', privacidade: $('#ytPrivacidade').value });
 $('#ytCategoria').onchange = () => enviar({ tipo: 'ytCfg', categoria: $('#ytCategoria').value });
-$('#ytDescricao').addEventListener('change', () => enviar({ tipo: 'ytCfg', descricao: $('#ytDescricao').value }));
+$('#ytDescricao').addEventListener('change', () => { if (!ytImportou) enviar({ tipo: 'ytCfg', descricao: $('#ytDescricao').value }); });
 $('#ytCriarOk').onclick = () => {
   const t = $('#ytTitulo').value.trim(); if (!t) return $('#ytTitulo').focus();
   const pv = PRIV[$('#ytPrivacidade').value];
   if (!confirm(`Criar no YouTube uma live ${pv}:\n\n"${t}"\n${YT.quandoTxt}\n\nA capa vai como miniatura e o destino YouTube do Cast passa a usar a chave desta live.`)) return;
-  enviar({ tipo: 'ytCfg', privacidade: $('#ytPrivacidade').value, descricao: $('#ytDescricao').value });
-  enviar({ tipo: 'ytCriar', titulo: t });
+  // (0.1.39) o texto importado do Clara Mídias vale só para esta live (não fica guardado para as próximas)
+  if (ytImportou) enviar({ tipo: 'ytCfg', privacidade: $('#ytPrivacidade').value });
+  else enviar({ tipo: 'ytCfg', privacidade: $('#ytPrivacidade').value, descricao: $('#ytDescricao').value });
+  enviar({ tipo: 'ytCriar', titulo: t, tags: $('#ytTags').value, ...(ytImportou ? { descricao: $('#ytDescricao').value } : {}) });
   $('#inYtCriar').hidden = true;
 };
 function renderInicio(m) {

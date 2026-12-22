@@ -264,7 +264,7 @@ namespace MiguelAngelusCast.Motor
             ["10"] = "Música", ["24"] = "Entretenimento", ["25"] = "Notícias e política"
         };
 
-        public static async Task<(LiveYt live, string servidor, string chave, string aviso)> Criar(string titulo, string descricao, DateTime quando, string privacidade, byte[] miniaturaJpeg, string categoria = "")
+        public static async Task<(LiveYt live, string servidor, string chave, string aviso)> Criar(string titulo, string descricao, DateTime quando, string privacidade, byte[] miniaturaJpeg, string categoria = "", string tags = "")
         {
             titulo = Limpar(titulo, 100); descricao = Limpar(descricao, 5000);
             if (titulo == "") throw new InvalidOperationException("falta o título");
@@ -280,13 +280,20 @@ namespace MiguelAngelusCast.Motor
             Registro.Info("live criada no YouTube: " + live.Id + " · " + titulo);
             string aviso = null;
             // (0.1.29) a live nasce na categoria padrão do canal (a API da live não tem categoria): troca pelo vídeo dela
-            if (!string.IsNullOrEmpty(categoria) && Categorias.ContainsKey(categoria))
+            // (0.1.39) tags (vindas do Clara Mídias): só pelo vídeo da live, junto da categoria
+            var listaTags = new System.Collections.Generic.List<string>(); int tam = 0;
+            foreach (var t in (tags ?? "").Split(',').Select(x => x.Trim()).Where(x => x != ""))
+            { if (tam + t.Length + 2 > 480) break; listaTags.Add(t); tam += t.Length + 2; }
+            bool temCat = !string.IsNullOrEmpty(categoria) && Categorias.ContainsKey(categoria);
+            if (temCat || listaTags.Count > 0)
                 try
                 {
-                    await Chamar(HttpMethod.Put, "videos?part=snippet", new { id = live.Id, snippet = new { title = titulo, description = descricao, categoryId = categoria } });
-                    Registro.Info($"categoria da live: {Categorias[categoria]} ({categoria})");
+                    var cat = categoria;
+                    if (!temCat) { var v = await Chamar(HttpMethod.Get, "videos?part=snippet&id=" + Uri.EscapeDataString(live.Id)); cat = (string)v?["items"]?[0]?["snippet"]?["categoryId"] ?? "29"; }
+                    await Chamar(HttpMethod.Put, "videos?part=snippet", new { id = live.Id, snippet = new { title = titulo, description = descricao, categoryId = cat, tags = listaTags } });
+                    Registro.Info($"live: categoria {cat}" + (listaTags.Count > 0 ? $", {listaTags.Count} tags" : ""));
                 }
-                catch (Exception e) { aviso = "A live foi criada, mas a categoria não foi trocada: " + e.Message; Registro.Info("categoria: " + e.Message); }
+                catch (Exception e) { aviso = "A live foi criada, mas a categoria/tags não foram trocadas: " + e.Message; Registro.Info("categoria/tags: " + e.Message); }
             if (miniaturaJpeg != null)
                 try { await EnviarMiniatura(live.Id, miniaturaJpeg); }
                 catch (Exception e) { aviso = "A live foi criada, mas a miniatura não foi: " + e.Message; Registro.Info("miniatura: " + e.Message); }

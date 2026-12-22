@@ -1546,15 +1546,48 @@ namespace MiguelAngelusCast
                         var cat = Txt("categoria"); if (cat != null && (cat == "" || YouTube.Categorias.ContainsKey(cat))) c.YtCategoria = cat;
                         Capa.Trocar(c, true); break;
                     }
+                case "ytImportarMidias":   // (0.1.39) 📥 título, descrição e tags que o Clara Mídias deixou na nuvem
+                    {
+                        var c = Capa.Cfg; var quando = c.Quando;
+                        System.Threading.Tasks.Task.Run(async () =>
+                        {
+                            object r;
+                            try
+                            {
+                                if (!Nuvem.Conectado) throw new InvalidOperationException("o Cast não está conectado à nuvem (Ajustes › Nuvem): é por ela que chegam os textos do Clara Mídias");
+                                var txt = await Nuvem.LerLivesMidias() ?? throw new InvalidOperationException("o Clara Mídias ainda não deixou textos prontos na nuvem (abra o Clara Mídias, aba 📺 Lives)");
+                                using var d = JsonDocument.Parse(txt);
+                                string S(JsonElement e, string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : "";
+                                var cands = new System.Collections.Generic.List<(JsonElement e, double dif, string local)>();
+                                foreach (var e in d.RootElement.GetProperty("lista").EnumerateArray())
+                                    if (DateTime.TryParseExact(S(e, "data") + " " + S(e, "hora"), "yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var q)
+                                        && Math.Abs((q - quando).TotalMinutes) <= 30)
+                                        cands.Add((e, Math.Abs((q - quando).TotalMinutes), S(e, "local")));
+                                if (cands.Count == 0) throw new InvalidOperationException($"não há texto pronto para {quando:dd/MM HH:mm} (o roteiro desta celebração já está no MiguelAngelus? No Clara Mídias, aba 📺 Lives, clique em ↻ Ler os roteiros)");
+                                // mais de uma no mesmo horário: a capela da celebração escolhida no Cast
+                                var cel = Miguel.Lista.FirstOrDefault(x => Math.Abs((x.Quando - quando).TotalMinutes) < 1 && (string.IsNullOrEmpty(c.MiguelLocal)
+                                    || string.Equals(x.LocalSigla, c.MiguelLocal, StringComparison.OrdinalIgnoreCase) || string.Equals(x.LocalNome, c.MiguelLocal, StringComparison.OrdinalIgnoreCase)));
+                                var esc = cands.OrderBy(x => cel != null && string.Equals(x.local, cel.LocalNome, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                                    .ThenBy(x => x.local.IndexOf("matriz", StringComparison.OrdinalIgnoreCase) >= 0 ? 0 : 1).ThenBy(x => x.dif).First();
+                                r = new { tipo = "ytImportado", titulo = S(esc.e, "titulo"), descricao = S(esc.e, "descricao"), tags = S(esc.e, "tags"), local = esc.local,
+                                    msg = "Textos do Clara Mídias: " + S(esc.e, "data")[8..] + "/" + S(esc.e, "data")[5..7] + " " + S(esc.e, "hora") + (esc.local != "" ? " · " + esc.local : "") + (cands.Count > 1 ? $" (havia {cands.Count} celebrações nesse horário)" : "") };
+                            }
+                            catch (Exception e) { r = new { tipo = "ytImportado", erro = e.Message }; Registro.Info("importar do Clara Mídias: " + e.Message); }
+                            Na(() => Enviar(r));
+                        });
+                        break;
+                    }
                 case "ytCriar":
                     {
                         var c = Capa.Cfg; var titulo = Txt("titulo"); if (string.IsNullOrWhiteSpace(titulo)) titulo = TituloLive(c);
                         var desc = string.IsNullOrWhiteSpace(c.YtDescricao) ? DescricaoLive(c) : c.YtDescricao;
+                        if (Txt("descricao") is string dImp && dImp.Trim() != "") desc = dImp;   // (0.1.39) importada do Clara Mídias: só esta live
                         var quando = c.Quando; var priv = c.YtPrivacidade; var cat = c.YtCategoria ?? "";
+                        var tags = (Txt("tags") ?? "").Trim();   // (0.1.39) vindas do Clara Mídias
                         byte[] jpg = null; try { jpg = Capa.Jpeg("capa", 1280, 720, c); } catch (Exception e) { Registro.Erro("miniatura do YouTube", e); }
                         YtTrabalho("Criando a live no YouTube…", async () =>
                         {
-                            var (live, servidor, chave, aviso) = await YouTube.Criar(titulo, desc, quando, priv, jpg, cat);
+                            var (live, servidor, chave, aviso) = await YouTube.Criar(titulo, desc, quando, priv, jpg, cat, tags);
                             Na(() =>
                             {   // o destino YouTube passa a usar a chave do Cast, ligada a esta live
                                 var dd = saida.Cfg.Destinos.FirstOrDefault(x => x.Tipo == "youtube");
