@@ -300,7 +300,7 @@ namespace MiguelAngelusCast.Motor
                 if (fila.Count > 50) return;                 // o celular não está dando conta (Wi-Fi fraco): pula, sem acumular atraso
                 fila.Add(k == saida.Length ? saida : saida.AsSpan(0, k).ToArray());
             };
-            Som.Saiu += receber; Som.Ouvinte(true);
+            Som.Retorno += receber; Som.OuvinteRetorno(true);
             Registro.Info("🎧 celular ouvindo: " + nome);
             Mudou?.Invoke();
             try
@@ -322,7 +322,7 @@ namespace MiguelAngelusCast.Motor
             catch (ObjectDisposedException) { }
             finally
             {
-                Som.Saiu -= receber; Som.Ouvinte(false);
+                Som.Retorno -= receber; Som.OuvinteRetorno(false);
                 Interlocked.Decrement(ref ouvindo);
                 Registro.Info("🎧 celular parou de ouvir: " + nome);
                 Mudou?.Invoke();

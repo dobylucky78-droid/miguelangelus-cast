@@ -52,6 +52,10 @@ namespace MiguelAngelusCast.Motor
         // (0.1.26, backlog 20.1) 🎧 ouvir a transmissão: onde e quanto (ligar NÃO fica guardado: nasce desligado a cada abertura)
         public string FoneSaida { get; set; } = "";          // id da saída do Windows; "" = a saída padrão
         public double FoneVolumeDb { get; set; } = -6;
+        // (0.1.40, backlog 27) 🎧 ouvir a IGREJA (o som do salão) em vez da live: um microfone USB / a câmera apontada para o salão.
+        // Vale para o 🎧 do computador (e do acesso remoto) e para os celulares; nunca entra na live.
+        public bool OuvirIgreja { get; set; }
+        public string OuvirIgrejaEntrada { get; set; } = "";   // "wasapi:…" (uma entrada do Windows)
     }
 
     public sealed class DispositivoSom
@@ -99,7 +103,33 @@ namespace MiguelAngelusCast.Motor
         }
 
         // ---------- lista de entradas ----------
-        public static List<DispositivoSom> Dispositivos()
+        // (0.1.40) Queda rara ao listar (29/11): para mostrar quantos canais cada driver ASIO tem, a lista abria cada driver
+        // (new AsioOut) toda vez — e abrir de novo o driver que já está tocando (o ASIO é de um programa só) ou um driver
+        // "doente" às vezes dá AccessViolation dentro do driver, que nenhum try segura e fecha o Cast. Agora: a contagem fica
+        // guardada (asio-canais.json), o driver em uso nunca é reaberto (usa a contagem dele), cada driver novo é aberto
+        // uma vez só na vida e a lista de entradas extras (só Windows) nem olha o ASIO.
+        static readonly object travaAsio = new object();
+        static Dictionary<string, int> canaisAsio;
+        static string asioEmUso;
+        static string ArqCanaisAsio => System.IO.Path.Combine(Program.PastaDados, "asio-canais.json");
+        static void CarregarCanaisAsio()
+        {
+            if (canaisAsio != null) return;
+            try { canaisAsio = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, int>>(System.IO.File.ReadAllText(ArqCanaisAsio)); } catch { }
+            canaisAsio ??= new Dictionary<string, int>();
+        }
+        static void GuardarCanaisAsio(string nome, int canais)
+        {
+            lock (travaAsio)
+            {
+                CarregarCanaisAsio();
+                if (canaisAsio.TryGetValue(nome, out var c) && c == canais) return;
+                canaisAsio[nome] = canais;
+                try { System.IO.File.WriteAllText(ArqCanaisAsio, System.Text.Json.JsonSerializer.Serialize(canaisAsio)); } catch { }
+            }
+        }
+
+        public static List<DispositivoSom> Dispositivos(bool comAsio = true)
         {
             var l = new List<DispositivoSom>();
             try
@@ -111,12 +141,19 @@ namespace MiguelAngelusCast.Motor
                     l.Add(new DispositivoSom { id = "loop:" + d.ID, nome = "Som do computador: " + d.FriendlyName, grupo = "Som do computador (o que toca na saída)", canais = Canais(d) });
             }
             catch (Exception e) { Registro.Erro("listar entradas", e); }
+            if (!comAsio) return l;
             try
             {
                 foreach (var n in AsioOut.GetDriverNames())
                 {
-                    int c = 0;
-                    try { using var a = new AsioOut(n); c = a.DriverInputChannelCount; } catch { }
+                    int c = 0; bool conhecido;
+                    lock (travaAsio) { CarregarCanaisAsio(); conhecido = canaisAsio.TryGetValue(n, out c) || n == asioEmUso; }
+                    if (!conhecido)
+                    {
+                        Registro.Info("som: contando os canais do driver ASIO \"" + n + "\" (só desta vez)");
+                        try { using var a = new AsioOut(n); c = a.DriverInputChannelCount; } catch { }
+                        GuardarCanaisAsio(n, c);   // guarda até o 0 (driver sem a interface ligada): não tenta abrir de novo
+                    }
                     l.Add(new DispositivoSom { id = "asio:" + n, nome = n + " (ASIO)", grupo = "ASIO (recomendado para mesas USB)", canais = c });
                 }
             }
@@ -164,8 +201,10 @@ namespace MiguelAngelusCast.Motor
 
         void IniciarAsio(string nome)
         {
+            lock (travaAsio) asioEmUso = nome;   // (0.1.40) a lista não reabre o driver que está em uso
             asio = new AsioOut(nome);
             NomeAtual = nome; CanaisDispositivo = asio.DriverInputChannelCount;
+            GuardarCanaisAsio(nome, CanaisDispositivo);
             int c0 = Cfg.Canais.Min(), c1 = Cfg.Canais.Max();
             if (c1 > CanaisDispositivo) throw new Exception($"a entrada {c1} não existe (o driver tem {CanaisDispositivo})");
             asio.InputChannelOffset = c0 - 1;
@@ -377,10 +416,63 @@ namespace MiguelAngelusCast.Motor
         // mistura no mesmo ritmo, enquanto houver alguém ouvindo (e para sozinha quando a live/gravação começa a ler).
         public event Action<float[], int> Saiu;
         public event Action<float[], int> SaiuSemMesa;   // (0.1.37) vídeos + entradas extras, sem a mesa (saída NDI)
+        // (0.1.40, backlog 32b) mix-minus: tudo MENOS o "som do computador" (loop:). É a volta para a reunião pelo NDI Webcam:
+        // o som da reunião entra no Cast pelo som do computador; se voltasse para ela, os convidados ouviriam a própria voz (eco).
+        public event Action<float[], int> SaiuSemComputador;
+        float[] semComp = new float[0];
         float[] soSemMesa = new float[0];
         readonly object travaLer = new object(); long ultLerTx; bool foneLendo;
         int ouvintes; Thread bomba;
-        void Avisar(float[] s, int n) { var h = Saiu; if (h == null) return; try { h(s, n); } catch (Exception e) { Registro.Erro("ouvir a transmissão", e); } }
+        void Avisar(float[] s, int n)
+        {
+            var h = Saiu; if (h != null) try { h(s, n); } catch (Exception e) { Registro.Erro("ouvir a transmissão", e); }
+            if (igreja == null) { var r = Retorno; if (r != null) try { r(s, n); } catch (Exception e) { Registro.Erro("🎧 retorno", e); } }
+        }
+
+        // ---------- (0.1.40, backlog 27) 🎧 o retorno: a live (padrão) ou a igreja (uma entrada apontada para o salão) ----------
+        // Missa de 06/12/2026: de casa só se ouvia a mistura da live, não o que sai nas caixas. O 🎧 e os celulares ouvem o
+        // "Retorno": a mistura da live ou, com "Ouvir a igreja", só essa entrada (aberta enquanto alguém ouve; não vai para a live).
+        public event Action<float[], int> Retorno;
+        volatile EntradaExtra igreja; int ouvRetorno;
+        public string EstadoIgreja => igreja == null ? "" : igreja.Nome + " · " + igreja.Estado;
+        public void OuvinteRetorno(bool entra)
+        {
+            lock (travaLer) ouvRetorno = Math.Max(0, ouvRetorno + (entra ? 1 : -1));
+            Ouvinte(entra);
+            AjustarIgreja();
+        }
+        public void AjustarIgreja()
+        {
+            EntradaExtra fechar = null, abrir = null;
+            lock (travaLer)
+            {
+                bool quer = ouvRetorno > 0 && Cfg.OuvirIgreja && (Cfg.OuvirIgrejaEntrada ?? "").StartsWith("wasapi:");
+                if (igreja != null && (!quer || igreja.Id != Cfg.OuvirIgrejaEntrada)) { fechar = igreja; igreja = null; }
+                if (quer && igreja == null) abrir = new EntradaExtra(Cfg.OuvirIgrejaEntrada);
+                if (abrir != null) igreja = abrir;
+            }
+            if (fechar != null) { fechar.Dispose(); Registro.Info("🎧 ouvir a igreja: fechado (" + fechar.Nome + ")"); }
+            if (abrir != null)
+            {
+                Registro.Info("🎧 ouvir a igreja: " + abrir.Nome + " (" + abrir.Estado + ")");
+                var fio = new Thread(() => BombearIgreja(abrir)) { IsBackground = true, Name = "ouvir igreja", Priority = ThreadPriority.AboveNormal };
+                fio.Start();
+            }
+        }
+        void BombearIgreja(EntradaExtra e)
+        {
+            const int bloco = Taxa / 100;
+            var amostras = new float[bloco * 2];
+            var rel = System.Diagnostics.Stopwatch.StartNew(); long n = 0;
+            while (igreja == e)
+            {
+                double alvo = n * 10.0, agora = rel.Elapsed.TotalMilliseconds;
+                if (agora < alvo) { Thread.Sleep(Math.Max(1, (int)(alvo - agora))); continue; }
+                if (agora - alvo > 200) n = (long)(agora / 10.0);
+                try { e.Ler(amostras, bloco); var r = Retorno; r?.Invoke(amostras, amostras.Length); } catch (Exception ex) { Registro.Erro("ouvir a igreja", ex); }
+                n++;
+            }
+        }
         public void Ouvinte(bool entra)
         {
             lock (travaLer)
@@ -394,6 +486,7 @@ namespace MiguelAngelusCast.Motor
             const int bloco = Taxa / 100;
             var amostras = new float[bloco * 2];
             var rel = System.Diagnostics.Stopwatch.StartNew(); long n = 0;
+            bool lendoAntes = false;
             while (true)
             {
                 lock (travaLer) if (ouvintes == 0) { bomba = null; return; }
@@ -404,11 +497,17 @@ namespace MiguelAngelusCast.Motor
                 lock (travaLer)
                     if (Environment.TickCount64 - ultLerTx >= 300)      // a live/gravação não está lendo
                     {
+                        // (0.1.40, backlog 28) começando a ler fora do ar: o anel ficou parado e cheio (até 2 s de som velho
+                        // que ninguém ia ouvir). Antes a proteção contra atraso jogava fora e registrava "a entrada adiantou,
+                        // descartei ~1940 ms" a cada liga/desliga do 🎧 — parecia um buraco na live, mas era só som velho.
+                        // Agora esvazia em silêncio e o fone começa do "agora". No ar isto nunca roda (a live lê a cada 10 ms).
+                        if (!lendoAntes) { lock (trava) { ini = qtd = 0; enchendo = true; } }
                         foneLendo = true;
                         try { LerMistura(amostras, bloco); leu = true; } catch (Exception e) { Registro.Erro("ouvir (fora do ar)", e); }
                         finally { foneLendo = false; }
                     }
                 if (leu) Avisar(amostras, amostras.Length);
+                lendoAntes = leu;
                 n++;
             }
         }
@@ -434,6 +533,7 @@ namespace MiguelAngelusCast.Motor
             bool somou = false;
             // (0.1.37) só os vídeos e as entradas extras, sem a mesa: vai pela saída NDI para o OBS (a mesa chega lá direto)
             var hSo = SaiuSemMesa; if (hSo != null) { if (soSemMesa.Length < n) soSemMesa = new float[n]; Array.Clear(soSemMesa, 0, n); }
+            var hMm = SaiuSemComputador; if (hMm != null && semComp.Length < n) semComp = new float[n];
             if (video)
             {
                 if (somVideo.Length < n) somVideo = new float[n];
@@ -462,10 +562,18 @@ namespace MiguelAngelusCast.Motor
                 {
                     float g = r.Proximo(); dst[i] += somExtra[i] * g; dst[i + 1] += somExtra[i + 1] * g;
                     if (hSo != null) { soSemMesa[i] += somExtra[i] * g; soSemMesa[i + 1] += somExtra[i + 1] * g; }
+                    if (hMm != null && e.Id.StartsWith("loop:")) { semComp[i] -= somExtra[i] * g; semComp[i + 1] -= somExtra[i + 1] * g; }
                 }
                 somou = true;
             }
             if (hSo != null) { try { hSo(soSemMesa, n); } catch (Exception e) { Registro.Erro("som para a saída NDI", e); } }
+            if (hMm != null)
+            {
+                // semComp guardou (com sinal trocado) o som do computador: tudo − ele, com o mesmo teto suave
+                for (int i = 0; i < n; i++) { float s = dst[i] + semComp[i], a = Math.Abs(s); semComp[i] = a > 0.85f ? Math.Sign(s) * (0.85f + 0.1f * MathF.Tanh((a - 0.85f) / 0.1f)) : s; }
+                try { hMm(semComp, n); } catch (Exception e) { Registro.Erro("som sem o computador (NDI)", e); }
+                Array.Clear(semComp, 0, n);
+            }
             if (somou)
                 // soma; acima de −1 dB entra um teto suave (o vídeo já vem masterizado, a mesa já passou pelo limitador)
                 for (int i = 0; i < n; i++)
@@ -630,6 +738,7 @@ namespace MiguelAngelusCast.Motor
             captura = null;
             try { asio?.Stop(); asio?.Dispose(); } catch { }
             asio = null; CanaisDispositivo = 0;
+            lock (travaAsio) asioEmUso = null;
         }
 
         public void Dispose()

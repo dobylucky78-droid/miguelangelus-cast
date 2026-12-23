@@ -44,6 +44,7 @@ namespace MiguelAngelusCast.Motor
         public int GravarAntesMin { get; set; } = 5;
         public bool QualidadeAuto { get; set; } = true;   // (0.1.23) baixa a taxa sozinho se o YouTube/computador não derem conta
         public bool NdiSaida { get; set; }                // (0.1.37) a imagem do programa sai por NDI (para o OBS)
+        public bool NdiComMesa { get; set; }              // (0.1.40) com o som da mesa (Meet/Teams pelo NDI Webcam)
         // (0.1.25) resolução do que sai (live E gravações: o codificador é um só): 1080 ou 720. A mesa continua em 1080p.
         // Missa de 29/11/2026 19h: OpenH264 a 1800 kbps em 1080p deixou o som perfeito mas a imagem borrada; 720p na mesma taxa fica nítido.
         public int AlturaSaida { get; set; } = 1080;
@@ -404,6 +405,17 @@ namespace MiguelAngelusCast.Motor
                 return Reiniciar();
             }
         }
+        // (0.1.40, taxa dinâmica) quantas vezes a internet apertou nos destinos de rede (soma; zera quando o codificador
+        // reinicia) e se algum está descartando vídeo agora
+        public (int apertos, bool descartando) Rede()
+        {
+            lock (trava)
+            {
+                int a = 0; bool d = false;
+                foreach (var r in rets.Values) if (r.Rede) { a += r.Apertos; d |= r.Descartando; }
+                return (a, d);
+            }
+        }
         string Reiniciar()
         {
             {
@@ -614,7 +626,8 @@ namespace MiguelAngelusCast.Motor
             // descarta os pacotes do vídeo (PID 0x100) e volta no próximo quadro-chave, quando a fila baixou. Som (0x101),
             // tabelas (PAT/PMT) e o resto seguem. Antes a fila cheia (~1 min!) era jogada fora inteira, som junto.
             const int PidVideo = 0x100;
-            long naFila; bool descartandoVideo; long videoDescartado;
+            long naFila; volatile bool descartandoVideo; long videoDescartado;
+            public int Apertos; public bool Descartando => descartandoVideo;   // (0.1.40) para a taxa dinâmica
             public void Enviar(byte[] buf, int n)
             {
                 if (!ativo || fila.IsAddingCompleted) return;
@@ -622,7 +635,7 @@ namespace MiguelAngelusCast.Motor
                 long agora = Interlocked.Read(ref naFila);
                 if (!descartandoVideo && agora > limite)
                 {
-                    descartandoVideo = true; videoDescartado = 0;
+                    descartandoVideo = true; videoDescartado = 0; Apertos++;
                     Estado = "atrasado: a internet não está dando conta"; atrasoEm = Environment.TickCount64;
                     Registro.Info($"destino {nome}: internet apertou ({agora / 1024} KB na fila), descartando vídeo até aliviar; o som segue");
                 }

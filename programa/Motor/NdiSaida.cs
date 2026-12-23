@@ -35,6 +35,16 @@ namespace MiguelAngelusCast.Motor
         public long Enviados, Descartados;
 
         public NdiSaida(Mesa mesa, Som som) { this.mesa = mesa; this.som = som; }
+        // (0.1.40, backlog 30) com o som da mesa: para o Meet/Teams pelo NDI Webcam (lá não há outra entrada da mesa).
+        // Para o OBS continua sem a mesa (ela entra direto no OBS; com as duas, o som dobraria). Com a mesa vai tudo MENOS o "som do
+        // computador" (mix-minus): é por ele que a reunião entra no Cast, e ela não pode ouvir a si mesma de volta.
+        bool comMesa, assinadoMesa;
+        public bool ComMesa { get => comMesa; set { if (value == comMesa) return; if (rodando && som != null) { Assinar(false); comMesa = value; Assinar(true); } else comMesa = value; Registro.Info("saída NDI: " + (value ? "com o som da mesa" : "sem o som da mesa")); } }
+        void Assinar(bool on)
+        {
+            if (on) { assinadoMesa = comMesa; if (comMesa) som.SaiuSemComputador += ReceberSom; else som.SaiuSemMesa += ReceberSom; }
+            else { if (assinadoMesa) som.SaiuSemComputador -= ReceberSom; else som.SaiuSemMesa -= ReceberSom; }
+        }
         public bool Ligada => rodando;
 
         public void Ligar(bool on)
@@ -46,11 +56,11 @@ namespace MiguelAngelusCast.Motor
                 laco = new Thread(Rodar) { IsBackground = true, Name = "ndi saida" }; laco.Start();
                 mesa.QuadroDeSaida += Receber;
                 // som dos vídeos/entradas extras: a "bomba" do Som mantém a mistura andando mesmo sem live nem gravação
-                if (som != null) { som.SaiuSemMesa += ReceberSom; som.Ouvinte(true); }
+                if (som != null) { Assinar(true); som.Ouvinte(true); }
             }
             else
             {
-                if (som != null) { som.SaiuSemMesa -= ReceberSom; som.Ouvinte(false); }
+                if (som != null) { Assinar(false); som.Ouvinte(false); }
                 mesa.QuadroDeSaida -= Receber;
                 rodando = false; chegou.Set(); laco?.Join(2000); laco = null;
                 Estado = "desligada"; Conexoes = 0;

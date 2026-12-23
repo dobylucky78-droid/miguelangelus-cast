@@ -557,7 +557,7 @@ dialog.banco{width:min(980px,94vw)}
 .pod-linha{display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap}
 .pod-lista{display:flex;flex-direction:column;gap:4px;margin:4px 0}
 .pod-pessoa,.pod-item{display:flex;align-items:center;gap:5px}
-.pod-pessoa .pod-nome{flex:1.2;min-width:0}.pod-pessoa .pod-funcao{flex:1;min-width:0}.pod-pessoa .pod-cam{flex:1.4;min-width:0}
+.pod-pessoa .pod-nome{flex:1.2;min-width:0}.pod-pessoa .pod-funcao{flex:1;min-width:0}.pod-pessoa .pod-cam{flex:1.4;min-width:0}.pod-pessoa .pod-pedaco{flex:.9;min-width:0}.pod-pessoa{flex-wrap:wrap}.pod-longe{margin:8px 0}.pod-longe summary{cursor:pointer}
 .pod-item .pod-tit{flex:1;min-width:0}.pod-item .pod-min{width:58px}
 .pod-num{width:20px;text-align:center;color:var(--su);font-size:12px}
 .pod-pautavivo{display:flex;flex-direction:column;gap:4px;max-height:300px;overflow:auto}

@@ -50,7 +50,7 @@ namespace MiguelAngelusCast
             {
                 if ((saida.AoVivo || saida.Gravando) && MessageBox.Show(this, (saida.AoVivo ? "A transmissão está no ar" : "A gravação está ligada") + ".\n\nEncerrar e fechar o Cast?", "MiguelAngelus Cast", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 { e.Cancel = true; return; }
-                Controle.Parar(); Celular.Parar(); relogio.Stop(); relogioSom.Stop(); relogioRastreio.Stop(); joystick?.Dispose(); try { rastreio?.Dispose(); } catch { } try { ndiSaida?.Dispose(); } catch { } try { folego.Dispose(); } catch { } saida.Dispose(); auxLive?.Dispose(); snapMesa?.Dispose(); try { fone?.Dispose(); } catch { } som.Dispose(); mesaSom.Dispose(); mesa.Dispose();
+                Controle.Parar(); Celular.Parar(); relogio.Stop(); relogioSom.Stop(); relogioRastreio.Stop(); joystick?.Dispose(); try { rastreio?.Dispose(); } catch { } try { ndiSaida?.Dispose(); } catch { } try { obs.Dispose(); } catch { } try { folego.Dispose(); } catch { } saida.Dispose(); auxLive?.Dispose(); snapMesa?.Dispose(); try { fone?.Dispose(); } catch { } som.Dispose(); mesaSom.Dispose(); mesa.Dispose();
                 // (0.1.12) leva para a nuvem o que mudou nesta sessão (até 8 s; sem internet, vai na próxima vez)
                 if (Nuvem.Ligada) try { System.Threading.Tasks.Task.Run(() => Nuvem.Sincronizar(false)).Wait(8000); } catch { }
                 Registro.Info("fechou");
@@ -109,8 +109,14 @@ namespace MiguelAngelusCast
                 mesa.QuadroDeSaida += saida.Receber;
                 Resize += (s2, e2) => mesa.TelaOculta = WindowState == FormWindowState.Minimized;   // (0.1.35)
                 saida.Som = som; som.Aplicar();
+                AplicarQualidadePerfil(PerfilLocal.Atual, false);           // (0.1.40) qualidade do perfil deste computador
                 ndiSaida = new NdiSaida(mesa, som);                       // (0.1.37) saída NDI para o OBS (imagem + som dos vídeos)
+                ndiSaida.ComMesa = saida.Cfg.NdiComMesa;
                 if (saida.Cfg.NdiSaida) ndiSaida.Ligar(true);
+                // (0.1.40) modo OBS: a cena que entra no ar no Cast troca a do OBS
+                obs.Mudou += () => { if (obsPendente) return; obsPendente = true; Na(() => { obsPendente = false; Enviar(obs.Js()); }); };
+                mesa.ProgramaTrocou += c => obs.CenaNoAr(c);
+                obs.Aplicar();
                 fone = new Fone(som); Celular.Som = som;
                 mesaSom.Mudou += () => { if (somCfgPendente) return; somCfgPendente = true; Na(() => { somCfgPendente = false; EnviarSomCfg(false); }); };
                 mesaSom.Conectar(som.Cfg.MesaIp);
@@ -213,12 +219,40 @@ namespace MiguelAngelusCast
         // codificador dá conta do tempo real; a cada 30 s pergunta ao YouTube quanto ele está recebendo. Dois sinais ruins
         // seguidos → baixa um degrau (6000 → 4500 → 3500 → 2500 → 1800). Depois de baixar, espera 90 s antes de decidir de novo.
         int qLento, qRuins; DateTime qProxYt, qEsperaAte; bool qPerguntando;
+        // (0.1.40, taxa dinâmica — item 36) a internet também decide: se um destino de rede fica descartando vídeo por 8 s
+        // seguidos, ou aperta 3 vezes em 2 min, baixa um degrau. E volta a subir sozinho, um degrau por vez, até a taxa com que
+        // a live começou, depois de 10 min sem nenhum sinal ruim (no máximo 2 subidas por live; se cair de novo depois de
+        // subir, não sobe mais nessa live). Cada troca reinicia o codificador (~3 s), por isso o cuidado.
+        int qKbpsInicio, qSubidas, qApertosAntes, qDescartandoSeg; bool qArAntes, qSemSubir; DateTime qUltimoRuim;
+        readonly System.Collections.Generic.Queue<DateTime> qApertos = new System.Collections.Generic.Queue<DateTime>();
         void VigiarQualidade()
         {
+            if (saida.AoVivo && !qArAntes) { qKbpsInicio = saida.Cfg.Kbps; qSubidas = 0; qSemSubir = false; qUltimoRuim = DateTime.Now; qApertos.Clear(); qApertosAntes = 0; qDescartandoSeg = 0; }
+            qArAntes = saida.AoVivo;
             if (!saida.AoVivo || !saida.Cfg.QualidadeAuto) { qLento = qRuins = 0; qProxYt = DateTime.Now.AddSeconds(45); return; }
+            // 0) a internet: lida a cada segundo, mesmo durante a espera depois de uma troca
+            var (apertos, descartando) = saida.Rede();
+            if (apertos < qApertosAntes) qApertosAntes = 0;   // o codificador reiniciou: os contadores zeraram
+            for (int i = qApertosAntes; i < apertos; i++) qApertos.Enqueue(DateTime.Now);
+            qApertosAntes = apertos;
+            while (qApertos.Count > 0 && (DateTime.Now - qApertos.Peek()).TotalMinutes > 2) qApertos.Dequeue();
+            qDescartandoSeg = descartando ? qDescartandoSeg + 1 : 0;
+            if (descartando || qApertos.Count > 0) qUltimoRuim = DateTime.Now;
             if (DateTime.Now < qEsperaAte) return;
+            if (qDescartandoSeg >= 8) { qDescartandoSeg = 0; qApertos.Clear(); BaixarQualidade("a internet não está dando conta (descartando imagem há 8 s)"); return; }
+            if (qApertos.Count >= 3) { qApertos.Clear(); BaixarQualidade("a internet apertou 3 vezes em 2 minutos"); return; }
+            // subir de volta: 10 min sem sinal ruim (internet, computador ou YouTube)
+            if (!qSemSubir && qSubidas < 2 && saida.Cfg.Kbps < qKbpsInicio && (DateTime.Now - qUltimoRuim).TotalMinutes >= 10)
+            {
+                int atual = saida.Cfg.Kbps, acima = Transmissor.Degraus.Where(d => d > atual && d <= qKbpsInicio).DefaultIfEmpty(qKbpsInicio).Min();
+                qSubidas++; qUltimoRuim = DateTime.Now; qEsperaAte = DateTime.Now.AddSeconds(90); qProxYt = qEsperaAte.AddSeconds(30);
+                var e = saida.TrocarKbps(acima, "a internet melhorou");
+                var txt = e == null ? $"⬆ A internet ficou boa por 10 min: qualidade voltou para {acima} kbps." : $"⚠ Não deu para subir a qualidade: {e}";
+                Enviar(new { tipo = "aviso", texto = txt }); roteiro?.AvisoExtra(txt); EnviarSaidaCfg();
+                return;
+            }
             // 1) o computador: speed do FFmpeg abaixo de 0,95 por 15 s seguidos
-            qLento = saida.VelocidadeCod < 0.95 ? qLento + 1 : 0;
+            qLento = saida.VelocidadeCod < 0.95 ? qLento + 1 : 0; if (qLento >= 3) qUltimoRuim = DateTime.Now;
             if (qLento >= 15) { BaixarQualidade($"o computador não está dando conta de codificar ({saida.VelocidadeCod:0.00}× o tempo real)"); return; }
             // 2) o YouTube: recebendo menos de 70% do que o Cast manda, duas vezes seguidas (só quando a live é do Cast)
             if (DateTime.Now < qProxYt || qPerguntando || !YouTube.Conectado || ytPlanoB != null) return;
@@ -237,7 +271,7 @@ namespace MiguelAngelusCast
                         if (!saida.AoVivo || saida.Cfg.Kbps != mandando) return;
                         bool ruim = recebido > 0 && recebido < mandando * 0.7;
                         qRuins = ruim ? qRuins + 1 : 0;
-                        if (ruim) Registro.Info($"qualidade: o YouTube recebe {recebido:0} de {mandando} kbps ({estado}) — {qRuins}ª vez");
+                        if (ruim) qUltimoRuim = DateTime.Now; if (ruim) Registro.Info($"qualidade: o YouTube recebe {recebido:0} de {mandando} kbps ({estado}) — {qRuins}ª vez");
                         if (qRuins >= 2) BaixarQualidade($"o YouTube está recebendo só {recebido:0} de {mandando} kbps");
                     });
                 }
@@ -258,6 +292,7 @@ namespace MiguelAngelusCast
         void BaixarQualidade(string motivo)
         {
             qLento = qRuins = 0; qEsperaAte = DateTime.Now.AddSeconds(90); qProxYt = qEsperaAte.AddSeconds(30);
+            qUltimoRuim = DateTime.Now; if (qSubidas > 0) qSemSubir = true;   // (0.1.40) caiu depois de subir: não sobe mais nessa live
             int atual = saida.Cfg.Kbps, novo = Transmissor.Degraus.FirstOrDefault(d => d < atual);
             if (novo == 0) { Enviar(new { tipo = "aviso", texto = $"⚠ {motivo}, e a qualidade já está no mínimo ({atual} kbps)." }); return; }
             var e = saida.TrocarKbps(novo, motivo);
@@ -462,16 +497,16 @@ namespace MiguelAngelusCast
                     Registro.Info(som.Mudo ? "som mudo (botão)" : "som de volta (botão)");
                     r = som.Mudo ? "Som MUDO" : "Som de volta"; break;
                 case "gravar":
-                    if (!saida.Gravando) { var e = saida.Gravar(true); Aviso(e); r = e == null ? "Gravando" : "!" + e; }
-                    else if (Confirmou("gravar")) { Aviso(saida.Gravar(false)); r = "Gravação parada"; }
+                    if (!GravLigada) { var e = Gravar(true); Aviso(e); r = e == null ? "Gravando" + (ObsManda ? " (OBS)" : "") : "!" + e; }
+                    else if (Confirmou("gravar")) { Aviso(Gravar(false)); r = "Gravação parada" + (ObsManda ? " (OBS)" : ""); }
                     else r = "!Aperte de novo para PARAR a gravação";
                     break;
                 case "transmitir":
                     {
-                        bool ligar = !saida.AoVivo;
+                        bool ligar = !ArLigado;
                         if (!Confirmou("transmitir")) { r = "!Aperte de novo para " + (ligar ? "INICIAR" : "ENCERRAR") + " a transmissão"; break; }
-                        var e = saida.Transmitir(ligar); Aviso(e);
-                        r = e != null ? "!" + e : ligar ? "Transmissão iniciada" : "Transmissão encerrada"; break;
+                        var e = Transmitir(ligar); Aviso(e);
+                        r = e != null ? "!" + e : (ligar ? "Transmissão iniciada" : "Transmissão encerrada") + (ObsManda ? " (OBS)" : ""); break;
                     }
                 case "parar":
                     if (rastreio == null) { r = "!a câmera que segue não está aberta"; break; }
@@ -657,10 +692,46 @@ namespace MiguelAngelusCast
             };
         }
 
+        // ---------- (0.1.40) qualidade por perfil (Casa / Igreja) ----------
+        // Ao abrir e ao trocar o perfil: taxa, resolução e codificador do perfil. Primeira vez: o perfil nasce com o que este
+        // computador já usa (nada muda sozinho). No ar, não mexe: vale quando a transmissão/gravação parar e o perfil for escolhido de novo.
+        void AplicarQualidadePerfil(string perfil, bool avisar)
+        {
+            if (!PerfilLocal.Nomes.Contains(perfil)) return;
+            var q = mesa.QualidadeDo(perfil);
+            if (q == null || q.Kbps <= 0)
+            {
+                mesa.GuardarQualidade(perfil, saida.Cfg.Kbps, saida.Cfg.AlturaSaida, saida.Cfg.Codificador);
+                Registro.Info($"perfil {perfil}: qualidade guardada pela primeira vez ({saida.Cfg.Kbps} kbps, {saida.Cfg.AlturaSaida}p, {saida.Cfg.Codificador})");
+                return;
+            }
+            if (saida.AoVivo || saida.Gravando || saida.Codificando)
+            {
+                if (avisar) Enviar(new { tipo = "aviso", texto = $"A qualidade do perfil {perfil} ({q.AlturaSaida}p, {q.Kbps} kbps) não foi trocada agora porque está no ar ou gravando. Ela entra ao abrir o Cast de novo ou ao escolher o perfil depois de parar." });
+                return;
+            }
+            if (!string.IsNullOrEmpty(q.Codificador)) saida.Cfg.Codificador = q.Codificador;
+            saida.TrocarKbps(q.Kbps, "perfil " + perfil);
+            if (q.AlturaSaida == 720 || q.AlturaSaida == 1080) saida.TrocarAltura(q.AlturaSaida, "perfil " + perfil);
+            saida.Salvar();
+            Registro.Info($"perfil {perfil}: {saida.Cfg.AlturaSaida}p, {saida.Cfg.Kbps} kbps, codificador {saida.Cfg.Codificador}");
+            if (avisar) { EnviarSaidaCfg(); Enviar(new { tipo = "aviso", texto = $"Perfil {perfil}: {saida.Cfg.AlturaSaida}p, {saida.Cfg.Kbps:N0} kbps." }); }
+        }
+
         NdiSaida ndiSaida;
+        // (0.1.40) modo OBS: com "os botões comandam o OBS", ● Transmitir e ⏺ Gravar (tela, Stream Dock, celular, gravação
+        // automática) ligam/desligam os do OBS em vez do codificador do Cast
+        readonly Obs obs = new Obs(); bool obsPendente;
+        bool ObsManda => obs.Cfg.Ligado && obs.Cfg.Botoes;
+        bool ArLigado => ObsManda ? obs.Transmitindo : saida.AoVivo;
+        bool GravLigada => ObsManda ? obs.Gravando : saida.Gravando;
+        string Transmitir(bool ligar) { if (!ObsManda) return saida.Transmitir(ligar); ObsFazer(obs.Transmitir(ligar)); return null; }
+        string Gravar(bool ligar) { if (!ObsManda) return saida.Gravar(ligar); ObsFazer(obs.Gravar(ligar)); return null; }
+        void ObsFazer(System.Threading.Tasks.Task<string> t) => t.ContinueWith(x => { var e = x.IsFaulted ? "OBS: " + x.Exception?.InnerException?.Message : x.Result; Na(() => { if (e != null) Enviar(new { tipo = "aviso", texto = "⚠ " + e }); Enviar(obs.Js()); }); });
         void EnviarSaidaCfg() => Enviar(new
         {
-            ndiSaida = saida.Cfg.NdiSaida, ndiSaidaEstado = ndiSaida?.Estado ?? "", ndiSaidaNome = Environment.MachineName + " (" + NdiSaida.Nome + ")",   // (0.1.37)
+            perfilQual = PerfilLocal.Atual, webcamRes = FonteWebcam.Resolucao,   // (0.1.40)
+            ndiComMesa = saida.Cfg.NdiComMesa, ndiSaida = saida.Cfg.NdiSaida, ndiSaidaEstado = ndiSaida?.Estado ?? "", ndiSaidaNome = Environment.MachineName + " (" + NdiSaida.Nome + ")",   // (0.1.37)
             tipo = "saidaCfg", kbps = saida.Cfg.Kbps, codificador = saida.Cfg.Codificador, detectado = saida.Cfg.CodificadorDetectado, qualidadeAuto = saida.Cfg.QualidadeAuto, altura = saida.Cfg.AlturaSaida,
             pasta = saida.Cfg.PastaGravacao, temFfmpeg = File.Exists(Transmissor.Ffmpeg),
             destinos = saida.Cfg.Destinos.Select(x => new { id = x.Id, nome = x.Nome, tipo = x.Tipo, servidor = x.Servidor, ligado = x.Ligado, chave = Cofre.Mascara("chave:" + x.Id) })
@@ -676,7 +747,7 @@ namespace MiguelAngelusCast
                 dispositivo = som.Cfg.Dispositivo, canais = som.Cfg.Canais, ganho = som.Cfg.GanhoDb, perfil = som.Cfg.Perfil,
                 nivelar = som.Cfg.Nivelar, alvo = som.Cfg.AlvoLufs, acabamento = som.Cfg.Acabamento, acabGraves = som.Cfg.AcabGraves, acabEq = som.Cfg.AcabEq, acabComp = som.Cfg.AcabComp, atraso = som.Cfg.AtrasoMs,
                 abaixar = som.Cfg.AbaixarComVideo, abaixarDb = som.Cfg.AbaixarDb, volumeVideo = som.Cfg.VolumeVideoDb,
-                foneLigado = fone?.Ligado ?? false, foneSaida = som.Cfg.FoneSaida, foneVolume = som.Cfg.FoneVolumeDb, foneEstado = fone?.Estado ?? "", foneSaidas = (relistar || saidasFone == null) ? (saidasFone = Fone.Saidas()) : saidasFone,
+                foneLigado = fone?.Ligado ?? false, foneSaida = som.Cfg.FoneSaida, foneVolume = som.Cfg.FoneVolumeDb, foneEstado = fone?.Estado ?? "", ouvirIgreja = som.Cfg.OuvirIgreja, ouvirIgrejaEntrada = som.Cfg.OuvirIgrejaEntrada, ouvirIgrejaEstado = som.EstadoIgreja, foneSaidas = (relistar || saidasFone == null) ? (saidasFone = Fone.Saidas()) : saidasFone,
                 canaisEntrada = som.CanaisDispositivo,
                 rotulos = Enumerable.Range(1, 64).Select(n => Perfis.Rotulo(som.Cfg.Perfil, n + DeslocSom(), mesaSom)),
                 auxLiveModo = som.Cfg.AuxLiveModo, auxLive = som.Cfg.AuxLive, auxLiveSugerida = AuxSugerida(), auxLiveAlvo = som.Cfg.AuxLiveAlvoDb, auxLiveLimite = som.Cfg.AuxLiveLimiteDb,
@@ -1952,7 +2023,10 @@ namespace MiguelAngelusCast
                     {
                         if (Txt("saida") != null) som.Cfg.FoneSaida = Txt("saida");
                         if (m.TryGetProperty("volume", out var fvo) && fvo.ValueKind == JsonValueKind.Number) som.Cfg.FoneVolumeDb = Math.Clamp(fvo.GetDouble(), -40, 6);
-                        som.Salvar();
+                        // (0.1.40, backlog 27) ouvir a live ou a igreja (uma entrada apontada para o salão)
+                        if (m.TryGetProperty("igreja", out _)) som.Cfg.OuvirIgreja = Sim("igreja");
+                        if (Txt("igrejaEntrada") is string ie) som.Cfg.OuvirIgrejaEntrada = ie;
+                        som.Salvar(); som.AjustarIgreja();
                         bool querLigado = m.TryGetProperty("ligado", out var fli) ? fli.ValueKind == JsonValueKind.True : fone.Ligado;
                         if (Sim("soVolume") && fone.Ligado == querLigado) fone.Volume(som.Cfg.FoneVolumeDb);
                         else { var erroFone = fone.Ligar(querLigado, som.Cfg.FoneSaida, som.Cfg.FoneVolumeDb); if (erroFone != null) Aviso(erroFone); }
@@ -1997,8 +2071,8 @@ namespace MiguelAngelusCast
                         break;
                     }
                 case "janelaSaida": JanelaSaida.Alternar(mesa, this); break;   // (0.1.33) 🖥 a saída numa janela, para o Meet
-                case "gravar": Aviso(saida.Gravar(Sim("ligar"))); break;
-                case "transmitir": Aviso(saida.Transmitir(Sim("ligar"))); break;
+                case "gravar": Aviso(Gravar(Sim("ligar"))); break;
+                case "transmitir": Aviso(Transmitir(Sim("ligar"))); break;
                 case "salvarDestino":
                     {
                         var dd = saida.Cfg.Destinos.FirstOrDefault(x => x.Id == Txt("id"));
@@ -2020,11 +2094,37 @@ namespace MiguelAngelusCast
                         if (k != saida.Cfg.Kbps) { var e2 = saida.TrocarKbps(k, "escolhida no Ajustes"); if (e2 != null) Enviar(new { tipo = "aviso", texto = e2 }); }
                         int alt = Num("altura", saida.Cfg.AlturaSaida);   // (0.1.25)
                         if (alt != saida.Cfg.AlturaSaida) { var e3 = saida.TrocarAltura(alt, "escolhida no Ajustes"); if (e3 != null) Enviar(new { tipo = "aviso", texto = e3 }); }
-                        saida.Salvar(); EnviarSaidaCfg();
+                        saida.Salvar();
+                        mesa.GuardarQualidade(PerfilLocal.Atual, saida.Cfg.Kbps, saida.Cfg.AlturaSaida, saida.Cfg.Codificador);   // (0.1.40) vai para o perfil
+                        EnviarSaidaCfg();
                         if (trocouCod && (saida.AoVivo || saida.Gravando)) Enviar(new { tipo = "aviso", texto = "O codificador novo vale na próxima vez que a transmissão começar." });
                     }
                     break;
                 case "qualidadeAuto": saida.Cfg.QualidadeAuto = Sim("on"); saida.Salvar(); EnviarSaidaCfg(); break;   // (0.1.23)
+                case "ndiComMesa":   // (0.1.40) Saída NDI com o som da mesa (Meet/Teams)
+                    saida.Cfg.NdiComMesa = Sim("on"); saida.Salvar(); if (ndiSaida != null) ndiSaida.ComMesa = saida.Cfg.NdiComMesa; EnviarSaidaCfg(); break;
+                case "obsCfg":       // (0.1.40) Ajustes → 🎛 Modo OBS
+                    {
+                        bool reconectar = false;
+                        if (Txt("endereco") is string en && en.Trim() != "" && en.Trim() != obs.Cfg.Endereco) { obs.Cfg.Endereco = en.Trim(); reconectar = true; }
+                        if (m.TryGetProperty("porta", out _)) { int po = Math.Clamp(Num("porta", 4455), 1, 65535); if (po != obs.Cfg.Porta) { obs.Cfg.Porta = po; reconectar = true; } }
+                        if (Txt("senha") is string se && se != "") { Cofre.Gravar(Obs.ChaveSenha, se); reconectar = true; }
+                        if (m.TryGetProperty("apagarSenha", out _) && Sim("apagarSenha")) { Cofre.Gravar(Obs.ChaveSenha, null); reconectar = true; }
+                        if (m.TryGetProperty("seguirCenas", out _)) obs.Cfg.SeguirCenas = Sim("seguirCenas");
+                        if (m.TryGetProperty("botoes", out _)) obs.Cfg.Botoes = Sim("botoes");
+                        if (m.TryGetProperty("ligado", out _) && Sim("ligado") != obs.Cfg.Ligado) { obs.Cfg.Ligado = Sim("ligado"); reconectar = true; }
+                        obs.Salvar();
+                        if (reconectar) obs.Aplicar();
+                        Enviar(obs.Js()); Enviar(saida.Estado()); break;
+                    }
+                case "obsMapa":      // cena do Cast → cena do OBS ("" = a de mesmo nome, "-" = não troca)
+                    {
+                        var id = Txt("cena"); if (string.IsNullOrEmpty(id)) break;
+                        var v = Txt("obs") ?? "";
+                        if (v == "") obs.Cfg.Cenas.Remove(id); else obs.Cfg.Cenas[id] = v;
+                        obs.Salvar(); Enviar(obs.Js()); break;
+                    }
+                case "obsEstado": Enviar(obs.Js()); break;
                 case "ndiSaida":   // (0.1.37) Ajustes → Saída NDI para o OBS
                     saida.Cfg.NdiSaida = Sim("on"); saida.Salvar(); ndiSaida?.Ligar(saida.Cfg.NdiSaida); EnviarSaidaCfg();
                     _ = System.Threading.Tasks.Task.Delay(3000).ContinueWith(_ => Na(EnviarSaidaCfg));   // o estado muda quando o NDI abre
@@ -2411,7 +2511,16 @@ namespace MiguelAngelusCast
                 case "apagarCena": mesa.ApagarCena(Txt("id")); break;
                 case "duplicarCena": mesa.Duplicar(Txt("id")); break;
                 case "perfilCena": mesa.DefinirPerfilCena(Txt("id"), Txt("perfil")); break;   // (0.1.37)
-                case "trocarPerfil": mesa.TrocarPerfil(Txt("perfil")); break;                  // (0.1.37)
+                case "trocarPerfil":                                                            // (0.1.37)
+                    {
+                        var p = Txt("perfil");
+                        if (!PerfilLocal.Nomes.Contains(p)) break;
+                        mesa.TrocarPerfil(p);
+                        AplicarQualidadePerfil(p, true);                                         // (0.1.40)
+                        _ = System.Threading.Tasks.Task.Delay(300).ContinueWith(_ => Na(EnviarSaidaCfg));   // a mesa troca o perfil na linha dela
+                        break;
+                    }
+                case "webcamResolucao": mesa.DefinirWebcamResolucao(Txt("res")); _ = System.Threading.Tasks.Task.Delay(300).ContinueWith(_ => Na(EnviarSaidaCfg)); break;   // (0.1.40)
                 // (0.1.10) câmera PTZ da cena: posição salva na cena (coordenadas) e rastreio a partir dela
                 case "camCena": mesa.DefinirCamera(Txt("id"), Txt("camera"), Txt("rastreio"), Txt("pessoa")); break;
                 case "camCenaSalvar":
@@ -2461,7 +2570,7 @@ namespace MiguelAngelusCast
                     Enviar(new { tipo = "capturas", monitores = FonteCaptura.Monitores(), janelas = FonteCaptura.ListaJanelas(), webcams = Uvc.Lista().Select(n => new { spec = "webcam:" + n, nome = n }).ToList() });
                     break;
                 case "somEntradas":
-                    Enviar(new { tipo = "somEntradas", lista = Som.Dispositivos().Where(d => d.id.StartsWith("wasapi:") || d.id.StartsWith("loop:")).ToList(), abertas = som.EstadoExtras() });
+                    Enviar(new { tipo = "somEntradas", lista = Som.Dispositivos(comAsio: false).Where(d => d.id.StartsWith("wasapi:") || d.id.StartsWith("loop:")).ToList(), abertas = som.EstadoExtras() });
                     break;
                 case "renomearCena": mesa.Renomear(Txt("id"), Txt("nome")); break;
                 case "mover": mesa.Mover(Txt("id"), Num("delta", 0)); break;

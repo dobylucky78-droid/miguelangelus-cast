@@ -534,6 +534,9 @@ function renderAjSaida(m) {
   if (!$('#ajKbps').value) { $('#ajKbps').insertAdjacentHTML('beforeend', `<option value="${m.kbps}">${m.kbps} kbps</option>`); $('#ajKbps').value = String(m.kbps); }
   $('#ajQualAuto').checked = m.qualidadeAuto !== false;
   $('#ajAltura').value = String(m.altura === 720 ? 720 : 1080);   // (0.1.25)
+  // (0.1.40) a qualidade é do perfil deste computador (Casa / Igreja)
+  $('#ajWebcamRes').value = m.webcamRes === '1920x1080' ? '1920x1080' : '1280x720';
+  if (m.perfilQual) $('#ajQualPerfil').innerHTML = `Qualidade do perfil <b>${m.perfilQual === 'Igreja' ? '⛪ Igreja' : '🏠 Casa'}</b>: o que escolher aqui fica guardado nesse perfil (e vai pela nuvem). Ao trocar o perfil deste computador, a qualidade troca junto. A qualidade automática baixa só durante a live; na próxima vez volta a do perfil.`;
   renderCod();
   $('#ajPasta').value = m.pasta;
   $('#ajFfmpeg').textContent = m.temFfmpeg ? '' : 'Atenção: o FFmpeg não está na pasta do programa; sem ele não dá para gravar nem transmitir.';
@@ -557,6 +560,7 @@ $('#ajDestinos').addEventListener('change', e => {
 });
 $('#ajKbps').onchange = $('#ajCod').onchange = $('#ajAltura').onchange = () => enviar({ tipo: 'salvarSaida', kbps: +$('#ajKbps').value, codificador: $('#ajCod').value, altura: +$('#ajAltura').value });
 $('#ajQualAuto').onchange = e => enviar({ tipo: 'qualidadeAuto', on: e.target.checked });   // (0.1.23)
+$('#ajWebcamRes').onchange = e => enviar({ tipo: 'webcamResolucao', res: e.target.value });   // (0.1.40)
 // (0.1.37) equipamentos: lidos ao abrir o Cast e por este botão
 $('#ajNdiSaida').onchange = e => { $('#ajNdiEstado').textContent = e.target.checked ? 'ligando…' : ''; enviar({ tipo: 'ndiSaida', on: e.target.checked }); };
 $('#ajPerfil').onchange =e => enviar({ tipo: 'trocarPerfil', perfil: e.target.value });
@@ -640,13 +644,13 @@ function renderNivel(m) {
   const nivTxt = m.estado === 'ok' ? niv : ''; $('#somNiv').textContent = nivTxt; $('#smNiv').textContent = nivTxt;
   $('#btnMudo').classList.toggle('on', m.mudo); $('#btnMudo').textContent = m.mudo ? 'MUDO (clique para voltar)' : 'Mudo';
   S.mudo = m.mudo;
-  S.fone = !!m.fone; $('#btnFone').classList.toggle('on', S.fone); $('#btnFone').textContent = S.fone ? '🎧 Ouvindo' : '🎧 Ouvir';
+  S.fone = !!m.fone; $('#btnFone').classList.toggle('on', S.fone); $('#btnFone').textContent = S.fone ? (S.igreja ? '🎧 Ouvindo a igreja' : '🎧 Ouvindo') : (S.igreja ? '🎧 Ouvir a igreja' : '🎧 Ouvir');
   // (0.1.7) o som que a cena do ar pede
   const sc = $('#somCena'); sc.textContent = m.cenaSom ? '🔊 ' + m.cenaSom : ''; sc.classList.toggle('erro', !!m.cenaMuda); sc.classList.toggle('dica', !m.cenaMuda);
 }
 $('#btnMudo').onclick = () => enviar({ tipo: 'mudo', ligado: !S.mudo });
 // (0.1.26, backlog 20.1) 🎧 ouvir a transmissão neste computador
-const AVISO_FONE = 'Vai tocar neste computador o som da transmissão.\n\nUse FONE: se as caixas da igreja estiverem ligadas aqui, o som volta pelos microfones (eco/microfonia).\n\nLigar?';
+const AVISO_FONE = 'Vai tocar neste computador o som da transmissão (ou da igreja, se escolhido em Ajustes › Som).\n\nUse FONE: se as caixas da igreja estiverem ligadas aqui, o som volta pelos microfones (eco/microfonia).\n\nLigar?';
 function ligarFone(ligar) {
   if (ligar && !confirm(AVISO_FONE)) { if ($('#smFone')) $('#smFone').checked = false; return; }
   enviar({ tipo: 'fone', ligado: ligar });     // a saída e o volume guardados (Ajustes › Som)
@@ -681,6 +685,15 @@ function renderSomCfg(m) {
   if (document.activeElement !== $('#smFoneVol')) { $('#smFoneVol').value = String(m.foneVolume ?? -6); }
   $('#smFoneVolTxt').textContent = (+$('#smFoneVol').value > 0 ? '+' : '') + $('#smFoneVol').value.replace('-', '−') + ' dB';
   $('#smFoneEstado').textContent = m.foneLigado ? '· ' + m.foneEstado : '';
+  // (0.1.40, backlog 27) ouvir a live ou a igreja
+  S.igreja = !!m.ouvirIgreja;
+  $('#smOuvir').value = m.ouvirIgreja ? 'igreja' : 'live';
+  const ents = (m.dispositivos || []).filter(d => d.id.startsWith('wasapi:'));
+  $('#smIgrejaEnt').innerHTML = '<option value="">— escolha a entrada —</option>' + ents.map(d => `<option value="${esc(d.id)}">${esc(d.nome)}</option>`).join('');
+  $('#smIgrejaEnt').value = m.ouvirIgrejaEntrada || '';
+  $('#smIgrejaL').hidden = $('#smIgrejaDica').hidden = !m.ouvirIgreja;
+  $('#smIgrejaEst').textContent = m.ouvirIgreja && !m.ouvirIgrejaEntrada ? '⚠ Escolha a entrada: sem ela o 🎧 fica mudo.' : m.ouvirIgrejaEstado ? '· ' + m.ouvirIgrejaEstado : '';
+  $('#btnFone').textContent = S.fone ? (S.igreja ? '🎧 Ouvindo a igreja' : '🎧 Ouvindo') : (S.igreja ? '🎧 Ouvir a igreja' : '🎧 Ouvir');
   $('#smAbaixar').checked = m.abaixar; $('#smAbaixarDb').value = String(m.abaixarDb); $('#smAbaixarDb').disabled = !m.abaixar; $('#smVolVideo').value = String(m.volumeVideo);
   $('#smAcab').checked = m.acabamento; for (const [id, k] of [['#smAcabG', 'acabGraves'], ['#smAcabEq', 'acabEq'], ['#smAcabComp', 'acabComp']]) { $(id).checked = m[k]; $(id).disabled = !m.acabamento; }
   $('#smNivelar').checked = m.nivelar; $('#smAlvo').value = String(m.alvo); $('#smAlvo').disabled = !m.nivelar;
@@ -722,6 +735,8 @@ $('#smAtrasoN').onchange = () => mudarAtraso($('#smAtrasoN').value);
 $('#btnAtrasoMenos').onclick = () => mudarAtraso(+$('#smAtrasoN').value - 10);
 $('#btnAtrasoMais').onclick = () => mudarAtraso(+$('#smAtrasoN').value + 10);
 $('#smFone').onchange = () => ligarFone($('#smFone').checked);
+$('#smOuvir').onchange = () => enviar({ tipo: 'fone', igreja: $('#smOuvir').value === 'igreja' });   // (0.1.40, backlog 27)
+$('#smIgrejaEnt').onchange = () => enviar({ tipo: 'fone', igrejaEntrada: $('#smIgrejaEnt').value });
 $('#smFoneSaida').onchange = () => enviar({ tipo: 'fone', saida: $('#smFoneSaida').value || '' });   // ligado: religa na outra saída
 $('#smFoneVol').oninput = () => { const v = +$('#smFoneVol').value; $('#smFoneVolTxt').textContent = (v > 0 ? '+' : '') + String(v).replace('-', '−') + ' dB'; enviar({ tipo: 'fone', soVolume: true, volume: v }); };
 $('#smAbaixar').onchange = () => salvarSom({ soGanho: true, abaixar: $('#smAbaixar').checked });

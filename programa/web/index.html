@@ -568,6 +568,15 @@
           <div class="c2" style="margin-top:10px"><b>2.</b> Quem participa (até 4)</div>
           <div id="podPessoas" class="pod-lista"></div>
           <button id="podMaisPessoa" class="peq">＋ Pessoa</button>
+          <details class="pod-longe" id="podLonge"><summary>🌐 Convidados de longe (Meet, Teams, Zoom)</summary>
+            <ol class="dica" style="margin:4px 0;padding-left:18px">
+              <li>Abra a reunião no navegador (ou no app do Teams/Zoom) neste computador, em <b>galeria</b> (todos lado a lado).</li>
+              <li>Na pessoa de longe, escolha como câmera a <b>🪟 janela da reunião</b> e, ao lado, <b>o pedaço dela</b> (metade, ¼…). A janela é capturada uma vez só, mesmo com vários convidados.</li>
+              <li>Som da reunião (os convidados): <select id="podSomReuniao" style="max-width:100%"></select></li>
+              <li>A volta (os convidados verem e ouvirem o estúdio): <b>Ajustes › Transmissão › 📡 Saída NDI</b> ligada <b>com o som da mesa</b>; na reunião, câmera <b>NDI Webcam Video 1</b> e microfone <b>NDI Webcam Audio</b> (NDI Tools). O Cast manda tudo <b>menos</b> o som do computador: os convidados não ouvem a própria voz de volta.</li>
+              <li>Use fone no estúdio (a voz dos convidados nas caixas volta pelos microfones).</li>
+            </ol>
+          </details>
           <div class="c2" style="margin-top:10px"><b>3.</b> Pauta do episódio <span class="dica" id="podPautaTotal"></span></div>
           <div id="podPauta" class="pod-lista"></div>
           <button id="podMaisAssunto" class="peq">＋ Assunto</button>
@@ -1133,6 +1142,11 @@
           <label class="c2" style="flex:0 1 320px">Tocar em<select id="smFoneSaida"></select></label>
           <label class="c2" style="flex:0 1 260px">Volume <b id="smFoneVolTxt">−6 dB</b><input id="smFoneVol" type="range" min="-40" max="6" step="1" value="-6"></label>
         </div>
+        <div class="linha" style="margin-top:6px">
+          <label class="c2" style="flex:0 1 320px" title="A live: o mesmo som da transmissão. A igreja: o que sai nas caixas, por um microfone USB (ou a câmera USB) apontado para o salão; não entra na live. Vale também para os celulares que estão ouvindo.">O que ouvir<select id="smOuvir"><option value="live">🎧 A transmissão (a live)</option><option value="igreja">⛪ A igreja (o som do salão)</option></select></label>
+          <label class="c2" style="flex:0 1 320px" id="smIgrejaL" hidden>Entrada apontada para o salão<select id="smIgrejaEnt"></select></label>
+        </div>
+        <p class="dica" id="smIgrejaDica" hidden>Para saber se o padre está audível <b>na igreja</b> (o que sai nas caixas), e não só na live. Ponha um microfone USB barato (ou a própria câmera USB, que tem microfone) num lugar do salão. Esse som só vai para o 🎧 e os celulares, nunca para a live. <span id="smIgrejaEst"></span></p>
         <p class="dica">Toca aqui o mesmo som que vai para a live e a gravação (mesa, vídeos, mudo, nivelador). Fora do ar, toca o som da entrada já misturado, para conferir antes de começar. Pelo acesso remoto (AnyDesk, TeamViewer…), escolha a saída que ele repassa — normalmente a padrão — e você ouve em casa. <b>Use fone</b>: se as caixas da igreja estiverem ligadas neste computador, o som volta pelos microfones (eco/microfonia). Por segurança, desliga sozinho toda vez que o Cast fecha. <span id="smFoneEstado"></span></p>
         <p class="dica">Quando uma cena de vídeo com som entra no programa, o som do vídeo vai para a transmissão e o da mesa abaixa devagar (0,3 s); quando o vídeo termina ou a cena sai, volta (0,8 s). O vídeo começa do início toda vez que entra no ar e para no último quadro.</p>
         <p class="dica">As câmeras pela rede chegam alguns décimos de segundo depois do som. Para acertar: grave alguém batendo palmas na frente da câmera e veja se o som vem antes da imagem; aumente o atraso até a palma "bater" junto. Começo sugerido: 200 ms. Pode mudar ao vivo (dá só um leve corte de 10 ms).</p>
@@ -1146,7 +1160,26 @@
         <div class="pn" style="margin-bottom:14px">
           <div class="rot"><span>📡 Saída NDI para o OBS</span><label class="chk"><input type="checkbox" id="ajNdiSaida"> ligada</label></div>
           <p class="dica" style="margin:0 0 6px">A imagem do <b>Programa</b> sai pela rede como a fonte NDI <b id="ajNdiNome"></b>. No OBS: + → <b>NDI Source</b> (plugin DistroAV) → escolha essa fonte. Vão a imagem e o som dos <b>vídeos</b> (e das entradas extras das cenas). O som da <b>mesa</b> não vai por aqui: no OBS ele continua entrando direto da mesa, como hoje, para não dobrar. Com a saída ligada, não é preciso transmitir pelo Cast.</p>
+          <label class="chk" style="display:flex;gap:6px;align-items:center;margin:0 0 6px" title="Ligue só quando quem recebe NÃO tem a mesa: o Meet/Teams/Zoom pelo NDI Webcam (NDI Tools). No OBS deixe desligado: a mesa já entra direto nele e o som dobraria."><input type="checkbox" id="ajNdiComMesa" style="margin:0;width:auto"> mandar também o som da <b>mesa</b> (para o Meet/Teams pelo NDI Webcam; no OBS deixe desligado)</label>
           <p class="dica" id="ajNdiEstado"></p>
+        </div>
+        <div class="pn" style="margin-bottom:14px" id="ajObs">
+          <div class="rot"><span>🎛 Modo OBS: o Cast comanda o OBS</span><label class="chk"><input type="checkbox" id="obsLigado"> ligado</label></div>
+          <p class="dica" style="margin:0 0 6px">Para quando o OBS é quem transmite. O roteiro, o MiguelAngelus, o Stream Dock, o joystick e o celular do Cast trocam também a cena do OBS. No OBS: <b>Ferramentas › Configurações do servidor WebSocket</b> → ative o servidor (porta 4455) e, se usar senha, digite-a aqui (fica criptografada neste computador).</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:0 0 6px">
+            <label>Computador do OBS<input id="obsEnd" spellcheck="false" placeholder="127.0.0.1" style="width:150px"></label>
+            <label>Porta<input id="obsPorta" type="number" min="1" max="65535" style="width:80px"></label>
+            <label>Senha<input id="obsSenha" type="password" autocomplete="off" style="width:200px"></label>
+            <button class="peq prim" id="obsSalvar">Salvar e conectar</button>
+            <button class="peq" id="obsApagarSenha" hidden>Apagar senha</button>
+          </div>
+          <label class="chk" style="display:flex;gap:6px;align-items:center;margin:0 0 4px"><input type="checkbox" id="obsSeguir" style="margin:0;width:auto"> a cena que entra no ar no Cast troca a cena do OBS</label>
+          <label class="chk" style="display:flex;gap:6px;align-items:center;margin:0 0 6px" title="Ligado: o Cast não transmite nem grava sozinho; os botões dele (tela, Stream Dock, celular) apertam os do OBS."><input type="checkbox" id="obsBotoes" style="margin:0;width:auto"> os botões <b>Iniciar transmissão</b> e <b>● Gravar</b> do Cast ligam/desligam os do <b>OBS</b> (o Cast não transmite sozinho)</label>
+          <p class="dica" id="obsEstado" style="margin:0 0 6px"></p>
+          <details id="obsMapaBox"><summary>Cena do Cast → cena do OBS</summary>
+            <p class="dica" style="margin:4px 0">Sem escolha, vale a cena do OBS com o mesmo nome (sem contar acentos e maiúsculas).</p>
+            <div id="obsMapa" style="display:grid;grid-template-columns:minmax(140px,1fr) minmax(160px,1fr);gap:4px 10px;align-items:center"></div>
+          </details>
         </div>
         <div class="pn" style="margin-bottom:14px">
           <div class="rot"><span>🔌 Equipamentos deste computador</span><button type="button" id="ajEquip">Procurar equipamentos</button></div>
@@ -1171,7 +1204,8 @@
           </details>
         </div>
         <div id="ajDestinos"></div>
-        <div class="linha" style="margin-top:14px">
+        <p class="dica" id="ajQualPerfil" style="margin:14px 0 0"></p>
+        <div class="linha" style="margin-top:6px">
           <label class="c2">Qualidade do vídeo
             <select id="ajKbps">
               <option value="1800">1.800 kbps (computador fraco: use com 720p)</option>
@@ -1181,7 +1215,7 @@
               <option value="6000">6.000 kbps (internet boa)</option>
               <option value="8000">8.000 kbps (placa de vídeo + internet muito boa)</option>
             </select></label>
-          <label class="dica" style="display:flex;gap:6px;align-items:center" title="Se o YouTube estiver recebendo bem menos do que o Cast manda, ou se o computador não der conta de codificar, o Cast baixa um degrau (6.000 → 4.500 → 3.500 → 2.500…). A troca reinicia o envio por ~3 s; a live continua e a gravação segue num arquivo novo. Não sobe sozinho de volta."><input type="checkbox" id="ajQualAuto" style="margin:0;width:auto" checked> baixar a qualidade sozinho se a internet ou o computador não derem conta</label>
+          <label class="dica" style="display:flex;gap:6px;align-items:center" title="Se o YouTube estiver recebendo bem menos do que o Cast manda, ou se o computador não der conta de codificar, o Cast baixa um degrau (6.000 → 4.500 → 3.500 → 2.500…). Também baixa se a internet apertar (descartando imagem por 8 s, ou 3 apertos em 2 min). Depois de 10 min sem problema, sobe de volta um degrau por vez até a taxa com que a live começou (no máximo 2 subidas por live). Cada troca reinicia o envio por ~3 s; a live continua e a gravação segue num arquivo novo."><input type="checkbox" id="ajQualAuto" style="margin:0;width:auto" checked> taxa dinâmica: baixar sozinho se a internet ou o computador não derem conta, e subir de volta quando melhorar</label>
           <label class="c2">Resolução da transmissão
             <select id="ajAltura" title="Vale para a live e para as gravações (o codificador é um só). Com o codificador do processador (OpenH264) e pouca taxa, 720p fica mais nítido.">
               <option value="1080">1080p (1920×1080)</option>
@@ -1189,6 +1223,11 @@
             </select></label>
           <label class="c2">Codificador
             <select id="ajCod"><option value="auto">Automático</option></select></label>
+          <label class="c2">Câmera USB
+            <select id="ajWebcamRes" title="O tamanho que o Cast pede à câmera USB (webcam, Pixy). 720p pesa menos no processador e basta para o canto do Treinamento.">
+              <option value="1280x720">1280×720 (leve)</option>
+              <option value="1920x1080">1920×1080</option>
+            </select></label>
           <button id="btnTestarCod" class="peq">Testar codificadores</button>
           <span id="ajCodInfo" class="dica"></span>
         </div>
@@ -1240,5 +1279,6 @@
   <script src="podcast.js"></script>
 <script src="cowabunga.js"></script>
 <script src="viasacra.js"></script>
+<script src="obs.js"></script>
 </body>
 </html>

@@ -59,7 +59,7 @@ namespace MiguelAngelusCast.Motor
                 saida.Init(buf);
                 saida.Play();
                 Ligado = true; Estado = "tocando em " + NomeSaida;
-                som.Saiu += Receber; som.Ouvinte(true);
+                som.Retorno += Receber; som.OuvinteRetorno(true);
                 Registro.Info("🎧 ouvir a transmissão: ligado em " + NomeSaida);
                 return null;
             }
@@ -93,7 +93,7 @@ namespace MiguelAngelusCast.Motor
         void Desligar()
         {
             bool estava = Ligado; Ligado = false;
-            if (estava) { som.Saiu -= Receber; som.Ouvinte(false); }
+            if (estava) { som.Retorno -= Receber; som.OuvinteRetorno(false); }
             lock (trava)
             {
                 try { saida?.Stop(); } catch { }

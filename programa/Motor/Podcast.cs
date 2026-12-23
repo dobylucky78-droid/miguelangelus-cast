@@ -22,6 +22,8 @@ namespace MiguelAngelusCast.Motor
         public string Nome { get; set; } = "";
         public string Funcao { get; set; } = "";
         public string Camera { get; set; } = "";
+        // (0.1.40, backlog 32b) convidado de longe: o pedaço da imagem da câmera/janela que é dele ("x,y,l,a"; vazio = inteira)
+        public string Pedaco { get; set; } = "";
     }
 
     public sealed class PodAssunto
@@ -43,6 +45,8 @@ namespace MiguelAngelusCast.Motor
         public bool Nomes { get; set; } = true;
         public bool Assunto { get; set; } = true;
         public bool Logo { get; set; } = true;
+        // (0.1.40, backlog 32b) o som da reunião (Meet/Teams/Zoom): "loop:<saída>" (o som do computador) ou uma entrada; vazio = nenhum
+        public string SomReuniao { get; set; } = "";
         public List<PodPessoa> Pessoas { get; set; } = new();
         public List<PodAssunto> Pauta { get; set; } = new();
     }

@@ -3,17 +3,20 @@
 // grupo 🎙 Podcast do Ao vivo, longe das cenas da igreja. O desenho das telas e dos nomes é do Motor\Podcast.cs.
 'use strict';
 
-const POD = { cfg: null, atual: -1, inicioEpisodio: 0, inicioAssunto: 0, desvio: 0, sujo: false, webcams: [], ndi: [] };
+const POD = { cfg: null, atual: -1, inicioEpisodio: 0, inicioAssunto: 0, desvio: 0, sujo: false, webcams: [], ndi: [], janelas: [], telas: [], somEnt: [] };
+// (0.1.40, backlog 32b) convidados de longe: o pedaço da janela da reunião que é de cada um (x,y,l,a em frações)
+const POD_PEDACOS = [['', 'inteira'], ['0,0,0.5,1', 'metade esquerda'], ['0.5,0,0.5,1', 'metade direita'], ['0,0,0.5,0.5', '¼ em cima, esquerda'], ['0.5,0,0.5,0.5', '¼ em cima, direita'], ['0,0.5,0.5,0.5', '¼ embaixo, esquerda'], ['0.5,0.5,0.5,0.5', '¼ embaixo, direita'], ['0,0,0.3333,1', '⅓ esquerda'], ['0.3333,0,0.3334,1', '⅓ meio'], ['0.6667,0,0.3333,1', '⅓ direita']];
 const podLs = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (_) {} return null; };
 
 $('nav [data-tela="podcast"]').addEventListener('click', () => { podPedirCameras(); enviar({ tipo: 'podcastPedir' }); podEstado(); });
-function podPedirCameras() { enviar({ tipo: 'capturas' }); enviar({ tipo: 'fontesNdi' }); }
+function podPedirCameras() { enviar({ tipo: 'capturas' }); enviar({ tipo: 'fontesNdi' }); enviar({ tipo: 'somEntradas' }); }
 $('#podAtualizar').onclick = podPedirCameras;
 
 window.chrome?.webview?.addEventListener('message', ev => {
   const m = ev.data; if (!m) return;
   if (m.tipo === 'podcast') podInfo(m);
-  else if (m.tipo === 'capturas') { POD.webcams = m.webcams || []; podCameras(); }
+  else if (m.tipo === 'capturas') { POD.webcams = m.webcams || []; POD.janelas = m.janelas || []; POD.telas = m.monitores || []; podCameras(); }
+  else if (m.tipo === 'somEntradas') { POD.somEnt = m.lista || []; podSomReuniao(POD.sujo ? $('#podSomReuniao').value : (POD.cfg?.SomReuniao || '')); }
   else if (m.tipo === 'fontesNdi') { POD.ndi = m.lista || []; podCameras(); }
   else if (m.tipo === 'podcastMsg') $('#podMsg').textContent = m.texto || '';
   else if (m.tipo === 'podEscolhido') { podCampo(m.para, m.caminho); podMarcarSujo(); }
@@ -40,15 +43,25 @@ function podPreencher() {
   podCampo('fundo', c.Fundo); podCampo('videoAbertura', c.VideoAbertura); podCampo('videoEncerramento', c.VideoEncerramento);
   podRenderPessoas(c.Pessoas && c.Pessoas.length ? c.Pessoas : [{ Nome: '', Funcao: '', Camera: '' }]);
   podRenderPauta(c.Pauta || []);
+  podSomReuniao(c.SomReuniao || '');
+}
+function podSomReuniao(v) {
+  const s = $('#podSomReuniao'); if (!s) return;
+  const ls = POD.somEnt.filter(d => /^(loop|wasapi):/.test(d.id));
+  s.innerHTML = '<option value="">— sem som da reunião —</option>' + ls.map(d => `<option value="${esc(d.id)}">${d.id.startsWith('loop:') ? '🔁 ' : '🎤 '}${esc(d.nome)}</option>`).join('')
+    + (v && !ls.some(d => d.id === v) ? `<option value="${esc(v)}">⚠ ${esc(v)} (não encontrada agora)</option>` : '');
+  s.value = v || '';
 }
 function podOpcoesCamera(atual) {
   const grupos = [
     { rot: 'Câmera USB (Pixy, webcam)', itens: POD.webcams.map(x => ({ spec: x.spec, nome: '🎥 ' + x.nome })) },
     { rot: 'NDI (câmeras de rede, celular)', itens: POD.ndi.map(n => ({ spec: 'ndi:' + n, nome: '📡 ' + n })) },
+    { rot: 'Janela (reunião: Meet, Teams, Zoom)', itens: POD.janelas.map(j => ({ spec: j.spec, nome: '🪟 ' + j.nome })) },
+    { rot: 'Tela inteira', itens: POD.telas.map(j => ({ spec: j.spec, nome: '🖥 ' + j.nome })) },
   ];
   let html = '<option value="">— escolha a câmera —</option>' + grupos.filter(g => g.itens.length).map(g => `<optgroup label="${esc(g.rot)}">${g.itens.map(x => `<option value="${esc(x.spec)}">${esc(x.nome)}</option>`).join('')}</optgroup>`).join('');
   // a câmera guardada aparece mesmo se não estiver ligada agora
-  if (atual && !grupos.some(g => g.itens.some(x => x.spec === atual))) html += `<option value="${esc(atual)}">⚠ ${esc(atual.replace(/^(webcam|ndi):/, ''))} (não encontrada agora)</option>`;
+  if (atual && !grupos.some(g => g.itens.some(x => x.spec === atual))) html += `<option value="${esc(atual)}">⚠ ${esc(atual.replace(/^(webcam|ndi|janela|tela):/, '').replace(/\|.*/, ''))} (não encontrada agora)</option>`;
   return html;
 }
 function podCameras() { $$('#podPessoas .pod-cam').forEach(s => { const v = s.value || s.dataset.v || ''; s.innerHTML = podOpcoesCamera(v); s.value = v; }); }
@@ -58,8 +71,9 @@ function podRenderPessoas(ls) {
       <input class="pod-nome" placeholder="Nome (ex.: Pe. Laurindo)" value="${esc(p.Nome || '')}">
       <input class="pod-funcao" placeholder="Função (ex.: Pároco)" value="${esc(p.Funcao || '')}">
       <select class="pod-cam" data-v="${esc(p.Camera || '')}">${podOpcoesCamera(p.Camera || '')}</select>
+      <select class="pod-pedaco" title="Convidado de longe: o pedaço da janela da reunião que é dele" data-v="${esc(p.Pedaco || '')}">${POD_PEDACOS.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}${p.Pedaco && !POD_PEDACOS.some(x => x[0] === p.Pedaco) ? `<option value="${esc(p.Pedaco)}">pedaço guardado</option>` : ''}</select>
       <button class="peq pod-tirar" title="Tirar esta pessoa">✕</button></div>`).join('');
-  $$('#podPessoas .pod-cam').forEach(s => s.value = s.dataset.v);
+  $$('#podPessoas .pod-cam, #podPessoas .pod-pedaco').forEach(s => s.value = s.dataset.v);
   $('#podMaisPessoa').disabled = ls.length >= 4;
 }
 function podRenderPauta(ls) {
@@ -75,7 +89,7 @@ function podTotalPauta() {
   const t = $$('#podPauta .pod-min').reduce((s, x) => s + (+x.value || 0), 0);
   $('#podPautaTotal').textContent = t ? `previsto: ${t} min` : '';
 }
-const podLerPessoas = () => $$('#podPessoas .pod-pessoa').map(d => ({ Nome: d.querySelector('.pod-nome').value.trim(), Funcao: d.querySelector('.pod-funcao').value.trim(), Camera: d.querySelector('.pod-cam').value }));
+const podLerPessoas = () => $$('#podPessoas .pod-pessoa').map(d => ({ Nome: d.querySelector('.pod-nome').value.trim(), Funcao: d.querySelector('.pod-funcao').value.trim(), Camera: d.querySelector('.pod-cam').value, Pedaco: d.querySelector('.pod-pedaco')?.value || '' }));
 const podLerPauta = () => $$('#podPauta .pod-item').map(d => ({ Titulo: d.querySelector('.pod-tit').value.trim(), Min: Math.max(0, Math.min(600, +d.querySelector('.pod-min').value || 0)) }));
 function podLer() {
   const c = POD.cfg || {};
@@ -84,7 +98,7 @@ function podLer() {
     Fundo: $('#pod_fundo').dataset.caminho || '', Despedida: $('#podDespedida').value.trim(), Proximo: $('#podProximo').value.trim(),
     VideoAbertura: $('#pod_videoAbertura').dataset.caminho || '', VideoEncerramento: $('#pod_videoEncerramento').dataset.caminho || '',
     Nomes: c.Nomes ?? true, Assunto: c.Assunto ?? true, Logo: c.Logo ?? true,
-    Pessoas: podLerPessoas(), Pauta: podLerPauta().filter(p => p.Titulo),
+    Pessoas: podLerPessoas(), Pauta: podLerPauta().filter(p => p.Titulo), SomReuniao: $('#podSomReuniao')?.value || '',
   };
 }
 function podMarcarSujo() { POD.sujo = true; $('#podSalvar').classList.add('on'); }

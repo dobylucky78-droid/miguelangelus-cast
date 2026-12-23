@@ -117,6 +117,19 @@ namespace MiguelAngelusCast.Motor
         public bool Miniaturas { get; set; } = true;       // (0.1.9) miniatura ao vivo em cada botão de cena (Ajustes › Aparência)
         public string WebcamResolucao { get; set; } = "1280x720";   // (0.1.35) tamanho pedido à câmera USB (1280x720 | 1920x1080)
         public bool PerfisSeparados { get; set; }   // (0.1.37) as cenas antigas já foram separadas em Casa/Igreja
+        // (0.1.40) qualidade de cada perfil (Casa / Igreja): vai pela nuvem com o mesa.json, então dá para ajustar a da igreja de casa
+        public Dictionary<string, QualidadePerfil> Qualidade { get; set; } = new Dictionary<string, QualidadePerfil>();
+    }
+
+    // (0.1.40) pedido de 22/12/2026: resolução e qualidade por perfil. Aplicada ao abrir o Cast e ao trocar o perfil;
+    // o que se escolhe nos Ajustes vai para o perfil deste computador. A qualidade automática (baixar no meio da live) não mexe aqui.
+    public sealed class QualidadePerfil
+    {
+        public int Kbps { get; set; }                 // taxa do vídeo
+        public int AlturaSaida { get; set; }          // 1080 | 720
+        public string Codificador { get; set; }       // "auto" | h264_nvenc | …
+        public string WebcamResolucao { get; set; }   // 1280x720 | 1920x1080 (o que se pede à câmera USB)
+        public QualidadePerfil Copia() => (QualidadePerfil)MemberwiseClone();
     }
 
     public sealed class Mesa : IDisposable
@@ -147,6 +160,7 @@ namespace MiguelAngelusCast.Motor
         public event Action<long> MonitoresProntos;          // nº do quadro
         public event Action<string> EstadoMudou;             // JSON do estado
         public event Action<Imagem> QuadroDeSaida;           // para gravação/transmissão (etapa 2)
+        public event Action<CenaCfg> ProgramaTrocou;         // (0.1.40) a cena começou a entrar no ar (modo OBS)
 
         // números para a tela
         public double QpsReal, MsQuadro; public long Atrasos;
@@ -155,7 +169,7 @@ namespace MiguelAngelusCast.Motor
         {
             Cfg = Carregar();
             ArrumarPreviewPrograma();   // (0.1.37) preview e programa do perfil deste computador
-            FonteWebcam.Resolucao = Cfg.WebcamResolucao == "1920x1080" ? "1920x1080" : "1280x720";
+            AplicarWebcamDoPerfil();    // (0.1.40) tamanho da câmera USB do perfil (sem perfil guardado: o de sempre)
             laco = new Thread(Rodar) { IsBackground = true, Name = "mesa", Priority = ThreadPriority.AboveNormal };
         }
 
@@ -173,6 +187,7 @@ namespace MiguelAngelusCast.Motor
                     foreach (var x in c.Cenas) { x.Camadas = Limpar(x.Camadas); x.Ret = Limpar(x.Ret); }
                     c.Sobrepor = Limpar(c.Sobrepor);
                     foreach (var x in c.Cenas) x.Perfil ??= "";
+                    c.Qualidade ??= new Dictionary<string, QualidadePerfil>();
                     if (!c.PerfisSeparados) SepararPerfis(c);
                     return c;
                 }
@@ -190,7 +205,7 @@ namespace MiguelAngelusCast.Motor
             {
                 if (!string.IsNullOrEmpty(x.Perfil)) continue;   // treinamento e podcast também: as cenas deles usam a câmera USB de casa
                 var specs = new[] { x.Fonte }.Concat((x.Camadas ?? new List<Camada>()).Select(k => k.Fonte)).Where(s => s != null)
-                    .Select(s => s.StartsWith("recorte:") && s.Contains('|') ? s.Substring(s.IndexOf('|') + 1) : s).ToList();
+                    .Select(s => (s.StartsWith("recorte:") || s.StartsWith("pedaco:")) && s.Contains('|') ? s.Substring(s.IndexOf('|') + 1) : s).ToList();
                 bool usb = specs.Any(s => s.StartsWith("webcam:"));
                 bool rede = specs.Any(s => s.StartsWith("ndi:") && !s.Contains("(MiguelAngelus "));
                 if (usb && !rede) { x.Perfil = "Casa"; casa++; }
@@ -213,8 +228,45 @@ namespace MiguelAngelusCast.Motor
         public void TrocarPerfil(string perfil) => Fazer(() =>
         {
             PerfilLocal.Escolher(perfil);
+            AplicarWebcamDoPerfil();   // (0.1.40) antes de LimparFontes: a câmera USB reabre já no tamanho do perfil
             ArrumarPreviewPrograma(); LimparFontes(); Salvar(); Avisar();
         });
+
+        // ---------- (0.1.40) qualidade por perfil ----------
+        readonly object travaQual = new object();
+        public QualidadePerfil QualidadeDo(string perfil)
+        {
+            lock (travaQual) return Cfg.Qualidade.TryGetValue(perfil ?? "", out var q) && q != null ? q.Copia() : null;
+        }
+        // taxa, resolução e codificador do perfil (a câmera USB do perfil fica como estava)
+        public void GuardarQualidade(string perfil, int kbps, int altura, string codificador)
+        {
+            if (!PerfilLocal.Nomes.Contains(perfil)) return;
+            lock (travaQual)
+            {
+                if (!Cfg.Qualidade.TryGetValue(perfil, out var q) || q == null) Cfg.Qualidade[perfil] = q = new QualidadePerfil { WebcamResolucao = Cfg.WebcamResolucao };
+                q.Kbps = kbps; q.AlturaSaida = altura; q.Codificador = codificador;
+            }
+            Fazer(Salvar);
+        }
+        public void DefinirWebcamResolucao(string res) => Fazer(() =>
+        {
+            res = res == "1920x1080" ? "1920x1080" : "1280x720";
+            lock (travaQual)
+            {
+                Cfg.WebcamResolucao = res;
+                if (Cfg.Qualidade.TryGetValue(PerfilLocal.Atual, out var q) && q != null) q.WebcamResolucao = res;
+                else Cfg.Qualidade[PerfilLocal.Atual] = new QualidadePerfil { WebcamResolucao = res };
+            }
+            if (FonteWebcam.Resolucao != res) { FonteWebcam.Resolucao = res; Registro.Info("câmera USB: " + res.Replace('x', '×') + " (perfil " + PerfilLocal.Atual + ")"); LimparFontes(); }
+            Salvar(); Avisar();
+        });
+        void AplicarWebcamDoPerfil()
+        {
+            string r;
+            lock (travaQual) r = Cfg.Qualidade.TryGetValue(PerfilLocal.Atual, out var q) && !string.IsNullOrEmpty(q?.WebcamResolucao) ? q.WebcamResolucao : Cfg.WebcamResolucao;
+            FonteWebcam.Resolucao = r == "1920x1080" ? "1920x1080" : "1280x720";
+        }
         // a cena do preview (e a do ar, se nada estiver em transição) tem de ser deste perfil
         void ArrumarPreviewPrograma()
         {
@@ -243,7 +295,7 @@ namespace MiguelAngelusCast.Motor
         }
         void Salvar()
         {
-            try { File.WriteAllText(arquivoCfg, JsonSerializer.Serialize(Cfg, new JsonSerializerOptions { WriteIndented = true })); }
+            try { string json; lock (travaQual) json = JsonSerializer.Serialize(Cfg, new JsonSerializerOptions { WriteIndented = true }); File.WriteAllText(arquivoCfg, json); }
             catch (Exception e) { Registro.Erro("gravar mesa.json", e); }
         }
 
@@ -458,7 +510,8 @@ namespace MiguelAngelusCast.Motor
         {
             cfg ??= new PodcastCfg();
             FontePodcast.Logo = logo;
-            var pessoas = (cfg.Pessoas ?? new List<PodPessoa>()).Where(p => p != null && !string.IsNullOrWhiteSpace(p.Camera)).Take(Podcast.MaxPessoas).ToList();
+            var pessoas = (cfg.Pessoas ?? new List<PodPessoa>()).Where(p => p != null && !string.IsNullOrWhiteSpace(p.Camera)).Take(Podcast.MaxPessoas)
+                .Select(p => new PodPessoa { Nome = p.Nome, Funcao = p.Funcao, Camera = FontePedaco.Montar(p.Pedaco, p.Camera) }).ToList();   // (0.1.40) o quadrinho do convidado de longe
             var fundo = "cor:" + (string.IsNullOrWhiteSpace(cfg.Cor) ? "#14213d" : cfg.Cor.Trim());
             // (0.1.36) o que foi ajustado no Ao vivo (lugar e tamanho das camadas, camadas acrescentadas) volta depois de montar de novo
             var antes = Cfg.Cenas.Where(c => c.Id.StartsWith("pod-")).ToDictionary(c => c.Id, c => (cam: (c.Camadas ?? new List<Camada>()).ToList(), ret: c.Ret?.ToArray(), fonte: c.Fonte));
@@ -545,6 +598,15 @@ namespace MiguelAngelusCast.Motor
             var fim = Pegar("pod-fim", "Encerramento"); fim.Fonte = "podcast:fim"; fim.Preencher = true;
             if (!string.IsNullOrWhiteSpace(cfg.VideoEncerramento)) { var v = Pegar("pod-vinheta-fim", "Vinheta de encerramento"); v.Fonte = "video:" + cfg.VideoEncerramento.Trim(); v.Preencher = false; }
             foreach (var c in Cfg.Cenas.Where(c => manter.Contains(c.Id))) { Restaurar(c); c.Camadas = Limpar(c.Camadas); c.Ret = Limpar(c.Ret); }
+            // (0.1.40, backlog 32b) o som da reunião (os convidados de longe) entra nas cenas da conversa, junto com a mesa e os vídeos
+            bool somMudou = false;
+            foreach (var c in Cfg.Cenas.Where(c => manter.Contains(c.Id) && (c.Id == "pod-todos" || System.Text.RegularExpressions.Regex.IsMatch(c.Id, @"^pod-p\d$"))))
+            {
+                var antesSom = c.Som == null ? "" : string.Join(";", c.Som.Select(s => s.Tipo + s.Dispositivo));
+                c.Som = string.IsNullOrWhiteSpace(cfg.SomReuniao) ? null : new List<SomFonte> { new SomFonte { Tipo = "mesa" }, new SomFonte { Tipo = "video" }, new SomFonte { Tipo = "entrada", Dispositivo = cfg.SomReuniao.Trim(), Nome = "Reunião (convidados)" } };
+                somMudou |= antesSom != (c.Som == null ? "" : string.Join(";", c.Som.Select(s => s.Tipo + s.Dispositivo)));
+            }
+            if (somMudou) EntradasDeSomMudaram?.Invoke();
             // as que saíram (uma pessoa a menos, vinheta tirada) vão embora, menos a que está no ar
             Cfg.Cenas.RemoveAll(c => c.Id.StartsWith("pod-") && !manter.Contains(c.Id) && c.Id != Cfg.Programa && c.Id != para);
             Registro.Info($"podcast: {manter.Count} cenas montadas ({pessoas.Count} pessoas)");
@@ -618,6 +680,7 @@ namespace MiguelAngelusCast.Motor
             efeitoTrans = forcar ?? Cfg.Efeito; durTrans = Cfg.DuracaoMs;
             // o som acompanha a imagem: no corte troca rápido (sem estalo), na transição no mesmo tempo dela
             try { SomMudou?.Invoke(Cena(alvo).Som, efeitoTrans == "corte" ? 30 : durTrans); } catch (Exception e) { Registro.Erro("som da cena", e); }
+            try { ProgramaTrocou?.Invoke(Cena(alvo)); } catch (Exception e) { Registro.Erro("cena no ar (OBS)", e); }   // (0.1.40) modo OBS
             if (efeitoTrans == "corte") Terminar(trocar);
             else { relTrans = Stopwatch.StartNew(); trocarNoFim = trocar; }
             Avisar();
@@ -675,6 +738,7 @@ namespace MiguelAngelusCast.Motor
                   : spec.StartsWith("webcam:") ? new FonteWebcam(spec.Substring(7), Cfg.Largura, Cfg.Altura, Cfg.Qps)
                   : spec.StartsWith("capa:") ? new FonteCapa(spec.Substring(5), Cfg.Largura, Cfg.Altura)
                   : spec.StartsWith("recorte:") ? new FonteRecorte(spec, s => { var fc = FontePara(s); return (fc, Ler(fc)); })   // (0.1.33) 🌄 fundo atrás de mim
+                  : spec.StartsWith("pedaco:") ? new FontePedaco(spec, s => { var fc = FontePara(s); return (fc, Ler(fc)); })   // (0.1.40) 🎙 um quadrinho da reunião
                   : Fonte.Criar(spec);
                 fontes[spec] = f;
             }
@@ -686,7 +750,7 @@ namespace MiguelAngelusCast.Motor
             var usadas = new HashSet<string>(vis.Select(c => c.Fonte ?? "barras")
                 .Concat(vis.SelectMany(c => c.Camadas ?? new List<Camada>()).Select(k => k.Fonte))
                 .Concat(Cfg.Sobrepor.Select(k => k.Fonte))
-                .SelectMany(s => s != null && s.StartsWith("recorte:") && s.Contains('|') ? new[] { s, s.Substring(s.IndexOf('|') + 1) } : new[] { s }));   // a câmera de dentro do recorte
+                .SelectMany(s => s != null && (s.StartsWith("recorte:") || s.StartsWith("pedaco:")) && s.Contains('|') ? new[] { s, s.Substring(s.IndexOf('|') + 1) } : new[] { s }));   // a câmera de dentro do recorte / do pedaço
             foreach (var k in fontes.Keys.Where(k => !usadas.Contains(k)).ToList()) { lidas.Remove(fontes[k]); pms.Remove(fontes[k]); ampliados.Remove(fontes[k]); fontes[k].Dispose(); fontes.Remove(k); }
         }
 
