@@ -169,6 +169,8 @@ namespace MiguelAngelusCast
                 Miguel.Mudou += () => Na(() => { AplicarAgenda(); EnviarMiguel(); if (!ytOcupado) EnviarYt(); });
                 Miguel.Iniciar();
                 // (0.0.8) lives do canal: relê a cada 5 min (custa 2 de 10.000 unidades da cota diária)
+                // (23/12/2026) 🔴 Ao vivo no site (Clara Press): as lives públicas vão para a nuvem depois de cada leitura
+                YouTube.Atualizado += () => _ = Nuvem.AoVivoParaSite();
                 ytRelogio = new System.Threading.Timer(_ => Na(() => { if (YouTube.Conectado && !ytOcupado) YtTrabalho(null, async () => { await YouTube.Atualizar(); return null; }); }), null, 4000, 300000);
                 cw.Navigate("https://cast.local/index.html");
             }

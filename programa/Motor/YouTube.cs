@@ -48,6 +48,7 @@ namespace MiguelAngelusCast.Motor
         public static string Erro { get; set; } = "";
         public static List<LiveYt> Lives { get; private set; } = new List<LiveYt>();
         public static DateTime Lido { get; private set; }
+        public static event Action Atualizado;   // (23/12/2026) depois de cada leitura das lives (o Ao vivo do site vai junto)
 
         public static bool TemCliente { get { Carregar(); return !string.IsNullOrEmpty(clienteId); } }
         public static bool Conectado { get { Carregar(); return !string.IsNullOrEmpty(refreshToken); } }
@@ -247,7 +248,7 @@ namespace MiguelAngelusCast.Motor
                 }
             }
             Lives = l.OrderBy(x => x.Inicio).ToList();
-            Lido = DateTime.Now; Erro = "";
+            Lido = DateTime.Now; Erro = ""; Atualizado?.Invoke();
         }
 
         // A live que é desta celebração: começa até 30 min antes ou depois da hora da capa
