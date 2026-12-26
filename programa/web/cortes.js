@@ -23,15 +23,39 @@ const ctChave = (nome, corte) => (corte ? 'c:' : 'h:') + nome;
 const ctMb = b => !b ? '' : b >= 1073741824 ? (b / 1073741824).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' GB' : Math.max(1, Math.round(b / 1048576)) + ' MB';
 const ctMarca = (nome, corte) => CT.marcar ? `<input type="checkbox" data-marca="${esc(ctChave(nome, corte))}" ${CT.marcados?.has(ctChave(nome, corte)) ? 'checked' : ''} title="Marcar para apagar">` : '';
 const ctLixo = (nome, corte, origem) => `<button class="peq ct-lixo" data-lixo="${esc(nome)}" data-corte="${corte ? 1 : ''}" data-origem="${origem}" title="Apagar…">🗑</button>`;
+// (0.1.43) "<vídeo> - corte 15m54-16m42.mp4" → base (o vídeo), rótulo "15:54 – 16:42" e duração "48 s" (igual ao Studio 1.0.5)
+const ctHms = (h, m, s) => (+h || 0) * 3600 + (+m || 0) * 60 + (+s || 0);
+const ctRelogio = t => { const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); };
+function ctPartesCorte(nome) {
+  const sem = nome.replace(/\.mp4$/i, ''), i = sem.lastIndexOf(' - corte ');
+  if (i < 0) return { base: 'Outros cortes', rotulo: sem, dur: '' };
+  const base = sem.slice(0, i), resto = sem.slice(i + 9);
+  const r = resto.match(/^(?:(\d+)h)?(\d+)m(\d+)-(?:(\d+)h)?(\d+)m(\d+)(.*)$/);
+  if (!r) return { base, rotulo: resto, dur: '' };
+  const a = ctHms(r[1], r[2], r[3]), b = ctHms(r[4], r[5], r[6]), d = Math.max(0, b - a);
+  return { base, rotulo: `${ctRelogio(a)} – ${ctRelogio(b)}${r[7] ? ' ' + r[7].trim() : ''}`, dur: d >= 60 ? `${Math.floor(d / 60)} min ${d % 60 ? (d % 60) + ' s' : ''}`.trim() : d + ' s' };
+}
+// "Santa Missa · Natal … — Solenidade · 24_12 19h 0h32m31-0h50m46" → "Santa Missa · 24_12 19h" (o nome inteiro fica no title)
+function ctBaseCurta(base) {
+  const b = base.replace(/\s+\d+h\d+m\d+-\d+h\d+m\d+$/, '').trim(), p = b.split(' · ');
+  return p.length >= 3 ? p[0] + ' · ' + p[p.length - 1] : b;
+}
 function ctRenderLista(m) {
   CT.videos = m.videos || [];
   $('#ctVideos').innerHTML = CT.videos.map(v => `<div class="ct-linha">${ctMarca(v.arquivo, false)}<button class="ct-item ${v.arquivo === CT.arquivo ? 'sel' : ''}" data-arq="${esc(v.arquivo)}">
       <b>${esc(v.nome)}</b><span class="dica">${esc(v.quando)} · ${v.transcrito ? `${v.candidatos} sugest${v.candidatos === 1 ? 'ão' : 'ões'}` : 'sem transcrição ainda'}${v.tamanho ? ' · ' + ctMb(v.tamanho) : ''}${v.nuvem ? ' · ☁ também na nuvem' : ''}</span></button>${ctLixo(v.arquivo, false, 'pc')}</div>`).join('')
     || '<p class="dica">Nenhuma homilia em pé ainda. Elas aparecem aqui depois da Missa (homilia gravada pelo Cast) ou pelo "➕ Trazer vídeo do computador…" acima.</p>';
   CT.cortes = m.cortes || []; CT.ytConectado = !!m.ytConectado; CT.ytEnviando = !!m.ytEnviando;
-  $('#ctProntos').innerHTML = CT.cortes.map(c => `<div class="ct-linha dica" style="align-items:center;margin:3px 0">${ctMarca(c.nome, true)}
-      <span class="ct-corpo">✂ ${esc(c.nome.replace(/\.mp4$/i, ''))}${c.tamanho ? ' · ' + ctMb(c.tamanho) : ''}${c.nuvem ? ' · ☁' : ''}${c.yt ? ` · <a href="#" data-yt-abrir="${esc(c.nome)}" title="Abrir no YouTube Studio">▶ no YouTube (privado)</a>` : ''}</span>
-      <button class="peq" data-pub="${esc(c.nome)}">Publicar…</button>${ctLixo(c.nome, true, 'pc')}</div>`).join('') || '<p class="dica">Nenhum ainda.</p>';
+  // (0.1.43) cartões agrupados pelo vídeo de origem (o nome inteiro quebrava palavra por palavra na coluna estreita)
+  const grupos = new Map();
+  for (const c of CT.cortes) { const p = ctPartesCorte(c.nome); if (!grupos.has(p.base)) grupos.set(p.base, []); grupos.get(p.base).push({ c, p }); }
+  $('#ctProntos').innerHTML = [...grupos].map(([base, itens]) => `<div class="ct-grupo">
+      <div class="ct-grupo-tit" title="${esc(base)}">🎬 ${esc(ctBaseCurta(base))}</div>
+      ${itens.map(({ c, p }) => `<div class="ct-linha ct-cartao">${ctMarca(c.nome, true)}<div class="ct-corpo" title="${esc(c.nome.replace(/\.mp4$/i, ''))}">
+        <div class="ct-cartao-nome">✂ ${esc(p.rotulo)}</div>
+        <div class="dica">${[p.dur, c.tamanho ? ctMb(c.tamanho) : '', c.nuvem ? '☁' : ''].filter(Boolean).join(' · ')}${c.yt ? ` · <a href="#" data-yt-abrir="${esc(c.nome)}" title="Abrir no YouTube Studio">▶ no YouTube (privado)</a>` : ''}</div>
+        <div class="ct-botoes"><button class="peq" data-pub="${esc(c.nome)}">Publicar…</button><button class="peq" data-corte-som="${esc(c.nome)}" title="Acertar o som com a imagem (voz adiantada ou atrasada), sem refazer o corte">🔊</button>${ctLixo(c.nome, true, 'pc')}</div>
+      </div></div>`).join('')}</div>`).join('') || '<p class="dica">Nenhum ainda.</p>';
   $('#ctNHom').textContent = CT.videos.length ? `(${CT.videos.length})` : '';
   $('#ctNCor').textContent = CT.cortes.length ? `(${CT.cortes.length})` : '';
   if (CT.pub) ctPubAtualizar();
@@ -250,6 +274,7 @@ function ctPubAtualizar() {
 $('#ctProntos').addEventListener('click', e => {
   const a = e.target.closest('[data-yt-abrir]');
   if (a) { e.preventDefault(); enviar({ tipo: 'corteYouTubeAbrir', nome: a.dataset.ytAbrir }); return; }
+  const so = e.target.closest('[data-corte-som]'); if (so) return ctSomAbrir(so.dataset.corteSom);
   const b = e.target.closest('[data-pub]'); if (!b) return;
   CT.pub = b.dataset.pub;
   const base = CT.pub.replace(/\.mp4$/i, '').replace(/\s*-\s*corte\s+[\dmh-]+$/i, '').trim();
@@ -286,6 +311,42 @@ window.chrome?.webview?.addEventListener('message', e => {
   $('#ctCapaImg').src = m.url; $('#ctCapaRefazer').disabled = false;
 });
 $('#ctPubFechar').onclick =() => { $('#ctPub').hidden = true; CT.pub = null; };
+
+// ---------- (0.1.43) acertar o som de um corte pronto (igual ao Studio): assiste, muda os ms, aplica no próprio corte ----------
+const ctSomSoltar = () => { const v = $('#ctSomVideo'); v.pause(); v.removeAttribute('src'); v.load(); };   // solta o arquivo para o Cast poder trocar
+const ctSomVer = nome => { const v = $('#ctSomVideo'); v.src = 'https://momentos.local/Cortes/' + encodeURIComponent(nome) + '?v=' + Date.now(); v.load(); };
+function ctSomAbrir(nome) {
+  CT.som = nome;
+  $('#ctSomNome').textContent = '🔊 ' + nome.replace(/\.mp4$/i, '');
+  $('#ctSomMs').value = ctLs('ctSomMs') || '300';
+  $('#ctSomFeito').textContent = '';
+  $('#ctSomAplicar').disabled = false;
+  ctSomVer(nome);
+  $('#ctSom').hidden = false; $('#ctSom').scrollIntoView({ block: 'nearest' });
+}
+const ctSomPasso = d => { const i = $('#ctSomMs'); i.value = String((parseInt(i.value, 10) || 0) + d); };
+$('#ctSomMenos').onclick = () => ctSomPasso(-50);
+$('#ctSomMais').onclick = () => ctSomPasso(50);
+$('#ctSomAplicar').onclick = () => {
+  const ms = parseInt($('#ctSomMs').value, 10) || 0;
+  if (!CT.som || !ms) return;
+  if (Math.abs(ms) > 2000) return alert('Use até 2000 ms (2 segundos) para mais ou para menos.');
+  ctLs('ctSomMs', String(ms));
+  ctSomSoltar();
+  $('#ctSomAplicar').disabled = true; $('#ctSomFeito').textContent = 'Acertando…';
+  enviar({ tipo: 'corteSom', nome: CT.som, ms });
+};
+$('#ctSomFechar').onclick = () => { ctSomSoltar(); $('#ctSom').hidden = true; CT.som = null; };
+// 🗑 do corte que está aberto aqui: fecha antes (o vídeo tocando prende o arquivo e o Cast não conseguiria apagar)
+$('#ctProntos').addEventListener('click', e => { const l = e.target.closest('[data-lixo]'); if (l && l.dataset.lixo === CT.som) $('#ctSomFechar').click(); }, true);
+window.chrome?.webview?.addEventListener('message', e => {
+  const m = e.data; if (m?.tipo !== 'corteSomPronto') return;
+  $('#ctSomAplicar').disabled = false;
+  if (m.nome !== CT.som) return;
+  $('#ctSomFeito').textContent = m.erro ? '⚠ ' + m.erro
+    : `✔ Som ${m.ms > 0 ? 'atrasado' : 'adiantado'} ${Math.abs(m.ms)} ms. Assista; se ainda não bateu, aplique mais um ajuste (para desfazer, aplique ${-m.ms}).`;
+  ctSomVer(CT.som);
+});
 
 // ---------- (0.1.16) ☁ homilias e cortes na nuvem ----------
 const nhGb = b => (b / 1073741824).toLocaleString('pt-BR', { maximumFractionDigits: b < 1073741824 ? 2 : 1 });

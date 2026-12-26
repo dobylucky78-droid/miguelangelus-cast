@@ -2336,6 +2336,23 @@ namespace MiguelAngelusCast
                             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://studio.youtube.com/video/" + id + "/edit") { UseShellExecute = true });
                         break;
                     }
+                // (0.1.43) acertar o som de um corte pronto (igual ao Studio 1.0.4): + atrasa a voz, − adianta; a imagem é copiada
+                case "corteSom":
+                    {
+                        var n = Txt("nome"); string arq = null; int ms = Num("ms", 0);
+                        if (!string.IsNullOrWhiteSpace(n) && n.IndexOfAny(Path.GetInvalidFileNameChars()) < 0) { var f = Path.Combine(PastaMomentos, "Cortes", n); if (File.Exists(f)) arq = f; }
+                        if (arq == null) { Enviar(new { tipo = "cortesMsg", texto = "Corte não encontrado na pasta Cortes." }); break; }
+                        if (ms == 0) break;
+                        if (saida.AoVivo || saida.Gravando) { Enviar(new { tipo = "corteSomPronto", nome = n, ms, erro = "Acerte o som com a live e a gravação desligadas." }); break; }
+                        if (Vertical.Rodando || Cortes.Rodando) { Enviar(new { tipo = "corteSomPronto", nome = n, ms, erro = "Espere terminar: " + Vertical.Estado }); break; }
+                        Vertical.AjustarSom(arq, ms, (f, erro) => Na(() =>
+                        {
+                            Enviar(new { tipo = "corteSomPronto", nome = Path.GetFileName(f), ms, erro });
+                            EnviarCortesLista();
+                        }));
+                        Enviar(new { tipo = "cortesMsg", texto = $"Acertando o som ({(ms > 0 ? "+" : "")}{ms} ms)…" });
+                        break;
+                    }
                 // (0.1.16) parte 5: publicar à mão no Instagram/Facebook (Meta Business Suite) ou no YouTube Studio:
                 // copia a legenda, abre a página e mostra o arquivo na pasta (é só arrastar)
                 case "cortePublicar":

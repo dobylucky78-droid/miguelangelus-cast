@@ -624,6 +624,20 @@
           <details class="ct-sec" data-sec="cor" open>
             <summary>Cortes prontos <span class="ct-n" id="ctNCor"></span></summary>
           <div id="ctProntos" class="ct-videos"></div>
+          <!-- (0.1.43) acertar o som de um corte pronto (igual ao Studio): assiste, muda os ms e aplica no próprio corte -->
+          <div id="ctSom" hidden><div class="pn" style="margin-top:8px;padding:10px;display:grid;gap:6px">
+            <b id="ctSomNome" style="font-size:13px"></b>
+            <video id="ctSomVideo" controls preload="metadata" style="width:100%;max-height:360px;background:#000;border-radius:8px"></video>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+              <button id="ctSomMenos" class="peq" title="Adianta a voz">−50</button>
+              <label class="dica">acertar o som <input id="ctSomMs" type="number" step="50" min="-2000" max="2000" value="300" style="width:80px"> ms</label>
+              <button id="ctSomMais" class="peq" title="Atrasa a voz">+50</button>
+              <button id="ctSomAplicar" class="peq prim" title="Grava o ajuste no próprio corte (leva poucos segundos; a imagem e a legenda ficam como estão)">Aplicar no corte</button>
+              <button id="ctSomFechar" class="peq">Fechar</button>
+            </div>
+            <span class="dica">Voz antes da boca: número positivo (atrasa a voz). Voz depois da boca: negativo. Cada "Aplicar" soma ao que já foi feito; o corte anterior vai para a Lixeira.</span>
+            <span class="dica" id="ctSomFeito"></span>
+          </div></div>
           <!-- (0.1.16) publicar um corte: YouTube (Short privado, pelo Cast) ou à mão (Instagram/Facebook pela Meta, YouTube Studio) -->
           <div id="ctPub" hidden><div class="pn" style="margin-top:8px;padding:10px;display:grid;gap:6px">
             <b id="ctPubNome" style="font-size:13px"></b>
