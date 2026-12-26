@@ -461,10 +461,11 @@ function renderSaida(m) {
   $('#destinos').innerHTML = m.destinos.filter(d => d.ligado).map(d => `<span class="dest ${d.ligado ? '' : 'off'}" title="${esc(d.estado)}${d.quedas ? ' · caiu ' + d.quedas + 'x' : ''}">
     <span class="dot" style="background:${corDest(d.estado)}"></span>${esc(d.nome)}${m.aoVivo ? ' · ' + esc(d.estado) + (d.kbps ? ' · ' + d.kbps + ' kbps' : '') : ''}</span>`).join('')
     || '<span class="dica">Nenhum destino ligado (Ajustes › Transmissão)</span>';
-  $('#saidaInfo').textContent = (m.aoVivo || m.gravando) ? [nomeCod(m.codificador), m.kbps + ' kbps', m.perdidos ? m.perdidos + ' quadros perdidos' : '', m.gravando ? m.arquivo : '', m.parte ? `🎙 ${m.parte} à parte ${m.tempoParte}` : '', m.erro].filter(Boolean).join(' · ') : '';
+  $('#saidaInfo').textContent = (m.aoVivo || m.gravando) ? [nomeCod(m.codificador), m.kbps + ' kbps', m.perdidos ? m.perdidos + ' quadros perdidos' : '', m.gravando ? m.arquivo : '', m.parte ? `🎙 ${m.parte} à parte ${m.tempoParte}${m.nivelParte ? ' · som ' + m.nivelParte : ''}` : '', m.erro].filter(Boolean).join(' · ') : '';
   if (document.activeElement !== $('#ajGravarMomentos')) $('#ajGravarMomentos').checked = m.gravarMomentos !== false;
   if (document.activeElement !== $('#ajMomentosTelao')) $('#ajMomentosTelao').checked = !!m.momentosPeloTelao;
   $('#ajMomentosTelao').disabled = m.gravarMomentos === false;
+  preencherSomMom();
   // (0.1.19) gravação automática: nunca / com a live / 1ª câmera / horário
   const modoGA = m.gravarAuto != null ? m.gravarAuto : (m.gravarComLive ? 'live' : '');
   if (document.activeElement !== $('#ajGravarAuto')) $('#ajGravarAuto').value = modoGA;
@@ -591,6 +592,29 @@ $('#btnPasta').onclick = () => enviar({ tipo: 'escolherPasta' });
 $('#btnAbrirPasta').onclick = () => enviar({ tipo: 'abrirPasta' });
 $('#ajGravarMomentos').onchange = e => enviar({ tipo: 'gravarMomentos', on: e.target.checked });
 $('#ajMomentosTelao').onchange = e => enviar({ tipo: 'momentosPeloTelao', on: e.target.checked });   // (MAT-0037)
+// (0.1.42) som dos momentos gravados: a mistura do Cast ou uma entrada só para a gravação (Natal 25/12/2026: homilia quase muda
+// com a imagem indo para o OBS). As entradas vêm da lista do Ajustes › Som (SOM.dispositivos).
+function preencherSomMom() {
+  const sel = $('#ajSomMom'), can = $('#ajSomMomCan'); if (!sel) return;
+  const atual = S.somMomentos || '', canais = S.somMomentosCanais || '1,2';
+  const ents = ((typeof SOM !== 'undefined' && SOM && SOM.dispositivos) || []).filter(d => d.id.startsWith('wasapi:'));
+  if (document.activeElement !== sel) {
+    sel.innerHTML = '<option value="">A mistura do Cast (a mesma da live)</option>' + ents.map(d => `<option value="${esc(d.id)}">Entrada: ${esc(d.nome)}</option>`).join('');
+    sel.value = atual; if (sel.value !== atual) { sel.insertAdjacentHTML('beforeend', `<option value="${esc(atual)}">(não encontrada) ${esc(atual)}</option>`); sel.value = atual; }
+  }
+  const disp = ents.find(d => d.id === atual), n = Math.max(disp?.canais || 2, 2);
+  $('#ajSomMomCanL').hidden = !atual;
+  if (atual && document.activeElement !== can) {
+    let ops = ''; for (let i = 1; i < n; i += 2) ops += `<option value="${i},${i + 1}">${i} e ${i + 1} (estéreo)</option>`;
+    for (let i = 1; i <= n; i++) ops += `<option value="${i}">${i} (mono)</option>`;
+    can.innerHTML = ops; can.value = canais; if (can.value !== canais) { can.insertAdjacentHTML('beforeend', `<option value="${esc(canais)}">${esc(canais)}</option>`); can.value = canais; }
+  }
+  $('#ajSomMomEst').textContent = [S.somMomentosEstado ? '· ' + S.somMomentosEstado : '', S.parte && S.nivelParte ? `· agora: ${S.nivelParte}` : ''].filter(Boolean).join(' ');
+  if (document.activeElement !== $('#ajNivelarMom')) $('#ajNivelarMom').checked = S.nivelarMomentos !== false;
+}
+$('#ajSomMom').onchange = () => enviar({ tipo: 'somMomentos', fonte: $('#ajSomMom').value, canais: $('#ajSomMom').value ? ($('#ajSomMomCan').value || '1,2') : '' });
+$('#ajSomMomCan').onchange = () => enviar({ tipo: 'somMomentos', fonte: $('#ajSomMom').value, canais: $('#ajSomMomCan').value });
+$('#ajNivelarMom').onchange = e => enviar({ tipo: 'nivelarMomentos', on: e.target.checked });
 $('#ajGravarAuto').onchange = e => enviar({ tipo: 'gravarAuto', modo: e.target.value });
 $('#ajGravarAntes').onchange = e => { const v = Math.max(0, Math.min(60, Math.round(+e.target.value || 0))); enviar({ tipo: 'gravarAuto', antes: v }); };
 $('#ajFazerEmPe').onchange = e => enviar({ tipo: 'fazerEmPe', on: e.target.checked });
@@ -691,6 +715,7 @@ function renderSomCfg(m) {
   const ents = (m.dispositivos || []).filter(d => d.id.startsWith('wasapi:'));
   $('#smIgrejaEnt').innerHTML = '<option value="">— escolha a entrada —</option>' + ents.map(d => `<option value="${esc(d.id)}">${esc(d.nome)}</option>`).join('');
   $('#smIgrejaEnt').value = m.ouvirIgrejaEntrada || '';
+  preencherSomMom();   // (0.1.42) a lista de entradas também serve ao som dos momentos
   $('#smIgrejaL').hidden = $('#smIgrejaDica').hidden = !m.ouvirIgreja;
   $('#smIgrejaEst').textContent = m.ouvirIgreja && !m.ouvirIgrejaEntrada ? '⚠ Escolha a entrada: sem ela o 🎧 fica mudo.' : m.ouvirIgrejaEstado ? '· ' + m.ouvirIgrejaEstado : '';
   $('#btnFone').textContent = S.fone ? (S.igreja ? '🎧 Ouvindo a igreja' : '🎧 Ouvindo') : (S.igreja ? '🎧 Ouvir a igreja' : '🎧 Ouvir');

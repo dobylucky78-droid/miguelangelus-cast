@@ -19,9 +19,12 @@ namespace MiguelAngelusCast.Motor
         float[] tmp = new float[0], st = new float[0], saida = new float[0];
         public float Pico;   // desde a última leitura do medidor
 
-        public EntradaExtra(string id)
+        // (0.1.42) canalE/canalD: quais canais da entrada viram esquerda/direita (0 = 1º). Mesa USB com muitos canais
+        // (Ui24R: a aux da live sai no USB 8) → os dois iguais = mono naquele canal. Padrão: os dois primeiros, como antes.
+        readonly int canalE, canalD;
+        public EntradaExtra(string id, int canalE = 0, int canalD = 1)
         {
-            Id = id;
+            Id = id; this.canalE = Math.Max(0, canalE); this.canalD = Math.Max(0, canalD);
             try
             {
                 using var en = new MMDeviceEnumerator();
@@ -51,9 +54,10 @@ namespace MiguelAngelusCast.Motor
                 tmp[i] = flut && bps == 4 ? BitConverter.ToSingle(b, o) : bps == 2 ? BitConverter.ToInt16(b, o) / 32768f
                        : bps == 3 ? ((b[o] << 8 | b[o + 1] << 16 | b[o + 2] << 24) >> 8) / 8388608f : BitConverter.ToInt32(b, o) / 2147483648f;
             }
-            // mono vai para os dois lados; mais de 2 canais: os dois primeiros
+            // mono vai para os dois lados; mais de 2 canais: os escolhidos (de fábrica, os dois primeiros)
             if (st.Length < quadros * 2) st = new float[quadros * 2];
-            for (int i = 0; i < quadros; i++) { st[i * 2] = tmp[i * ch]; st[i * 2 + 1] = tmp[i * ch + (ch > 1 ? 1 : 0)]; }
+            int ce = Math.Min(canalE, ch - 1), cd = Math.Min(canalD, ch - 1);
+            for (int i = 0; i < quadros; i++) { st[i * 2] = tmp[i * ch + ce]; st[i * 2 + 1] = tmp[i * ch + cd]; }
             if (conv != null)
             {
                 int pedir = conv.ResamplePrepare(quadros, 2, out var inbuf, out int off);

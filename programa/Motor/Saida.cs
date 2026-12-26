@@ -35,6 +35,13 @@ namespace MiguelAngelusCast.Motor
         public bool GravarMomentos { get; set; } = true;   // (0.1.15) grava à parte os momentos marcados (a Homilia vem marcada)
         // (MAT-0037) fora do ar, grava sozinho o momento marcado seguindo o telão do MiguelAngelus (sem operador no Cast)
         public bool MomentosPeloTelao { get; set; }
+        // (0.1.42) de onde vem o som dos momentos gravados à parte: "" = a mistura do Cast (a mesma da live) | "wasapi:…" = uma
+        // entrada do Windows só para a gravação, nos canais SomMomentosCanais ("1,2" estéreo, "8" mono). Natal de 25/12/2026:
+        // a imagem ia para o OBS (a mesa direto nele) e a homilia saiu com o som da mistura do Cast quase mudo (−32 dB).
+        // A entrada vira uma 2ª faixa de som no MESMO codificador, no mesmo relógio da imagem: não dessincroniza.
+        public string SomMomentos { get; set; } = "";
+        public string SomMomentosCanais { get; set; } = "1,2";
+        public bool NivelarMomentos { get; set; } = true;   // (0.1.42) momento que terminou baixo é nivelado sozinho depois da Missa
         public bool FazerEmPe { get; set; } = true;       // (0.1.15) depois da Missa, faz a versão em pé (9:16) dos momentos gravados
         public bool GravarComLive { get; set; }            // (0.1.18) grava a Missa inteira junto com a transmissão (começa e para com ela)
         // (0.1.19) backlog 9.2: escolha única de quando a gravação da Missa inteira liga sozinha:
@@ -84,6 +91,10 @@ namespace MiguelAngelusCast.Motor
         public Som Som;                                  // de onde vem o áudio (sem ele: silêncio)
         NamedPipeServerStream canoAudio; Thread escritorAudio; static int nCano;
         long audioPular;                                 // quadros de áudio a pular junto com o vídeo (mantém a sincronia)
+        // (0.1.42) 2ª faixa de som (só para os momentos): aberta com o codificador quando SomMomentos aponta uma entrada
+        NamedPipeServerStream canoAudio2; Thread escritorAudio2; long audioPular2; volatile bool comFaixa2;
+        EntradaExtra entMomento; string entMomentoChave;
+        public bool MomentoComEntrada => comFaixa2;
 
         public Transmissor()
         {
@@ -183,7 +194,11 @@ namespace MiguelAngelusCast.Motor
                 if (rets.TryGetValue("parte", out var velho))
                 {
                     velho.Parar(); rets.Remove("parte");
-                    Registro.Info($"gravação do momento \"{ParteNome}\" parada ({relParte?.Elapsed:hh\\:mm\\:ss}): {arquivoParte}");
+                    double media = NivelTotalParte();
+                    Registro.Info($"gravação do momento \"{ParteNome}\" parada ({relParte?.Elapsed:hh\\:mm\\:ss}, som médio {Db(media)}): {arquivoParte}");
+                    // (0.1.42) terminou baixo (mas não mudo): nivela sozinho depois da Missa, antes da versão em pé e dos cortes
+                    if (Cfg.NivelarMomentos && media < LimiteBaixo && media > LimiteMudo && relParte?.Elapsed.TotalSeconds > 20)
+                    { paraNivelar.Enqueue(arquivoParte); Registro.Info("o som do momento ficou baixo: vai ser nivelado depois da Missa"); }
                     ParteNome = null; relParte = null;
                 }
                 // (0.1.23) grava o momento mesmo sem live nem gravação (ex.: plano B pelo OBS): liga o codificador só para ele
@@ -199,8 +214,9 @@ namespace MiguelAngelusCast.Motor
                     for (int n = 2; File.Exists(arquivoParte); n++) arquivoParte = Path.Combine(pasta, $"{limpo} {DateTime.Now:yyyy-MM-dd HH}h{DateTime.Now:mm} ({n}).mp4");
                     var r = new Retransmissor(this, "parte", "Momento", "-c copy -bsf:a aac_adtstoasc -f mp4 -movflags +frag_keyframe+empty_moov+default_base_moof \"" + arquivoParte + "\"", false);
                     rets["parte"] = r; r.Iniciar();
+                    ZerarNivelParte();
                     ParteNome = nome; relParte = Stopwatch.StartNew();
-                    Registro.Info($"gravando o momento \"{nome}\" à parte em {arquivoParte}");
+                    Registro.Info($"gravando o momento \"{nome}\" à parte em {arquivoParte}" + (comFaixa2 ? $" (som: {entMomento?.Nome} · canais {Cfg.SomMomentosCanais})" : " (som: a mistura do Cast)"));
                 }
                 else if (nome == null) PararCodificadorSeOcioso();
             }
@@ -257,14 +273,26 @@ namespace MiguelAngelusCast.Motor
             var nomeCano = $"castaudio_{Environment.ProcessId}_{Interlocked.Increment(ref nCano)}";
             canoAudio = new NamedPipeServerStream(nomeCano, PipeDirection.Out, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 1 << 16);
             Interlocked.Exchange(ref audioPular, 0);
+            // (0.1.42) som dos momentos por uma entrada própria: 2ª faixa de som (a live e a gravação usam só a 1ª)
+            AbrirEntradaMomento();
+            string nomeCano2 = null;
+            if (comFaixa2)
+            {
+                nomeCano2 = $"castaudio2_{Environment.ProcessId}_{Interlocked.Increment(ref nCano)}";
+                canoAudio2 = new NamedPipeServerStream(nomeCano2, PipeDirection.Out, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 1 << 16);
+                Interlocked.Exchange(ref audioPular2, 0);
+            }
+            string exeCod = FfmpegDe(c);
             var args = $"-hide_banner -loglevel warning -stats_period 1 -stats " +
                        // (0.1.35, item 36) folga em cada entrada, como o OBS: um soluço numa não trava a outra
-                       $"-thread_queue_size 16 -f rawvideo -pix_fmt yuv420p -video_size {L}x{A} -framerate {Qps} -i pipe:0 " +
-                       $"-thread_queue_size 1024 -f f32le -ar {Som.Taxa} -ac 2 -i \\\\.\\pipe\\{nomeCano} " +
-                       $"-map 0:v -map 1:a {ArgsEscala()}{ArgsVideo(c, Cfg.Kbps)} -g {Qps * 2} -keyint_min {Qps * 2} " +
+                       // (0.1.42) só se este FFmpeg aceitar: o do Cast (N-128560, nov/2026) recusa nas entradas e o codificador nem abria
+                       $"{Fila(exeCod, 16)}-f rawvideo -pix_fmt yuv420p -video_size {L}x{A} -framerate {Qps} -i pipe:0 " +
+                       $"{Fila(exeCod, 1024)}-f f32le -ar {Som.Taxa} -ac 2 -i \\\\.\\pipe\\{nomeCano} " +
+                       (comFaixa2 ? $"{Fila(exeCod, 1024)}-f f32le -ar {Som.Taxa} -ac 2 -i \\\\.\\pipe\\{nomeCano2} " : "") +
+                       $"-map 0:v -map 1:a {(comFaixa2 ? "-map 2:a " : "")}{ArgsEscala()}{ArgsVideo(c, Cfg.Kbps)} -g {Qps * 2} -keyint_min {Qps * 2} " +
                        $"-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv " +
                        $"-c:a aac -b:a {Cfg.KbpsAudio}k -ar 48000 -bsf:v h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0,dump_extra -f mpegts -flush_packets 1 pipe:1";
-            cod = new Process { StartInfo = new ProcessStartInfo(FfmpegDe(c), args) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true } };
+            cod = new Process { StartInfo = new ProcessStartInfo(exeCod, args) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true } };
             cod.Start();
             try { cod.PriorityClass = ProcessPriorityClass.AboveNormal; } catch { }
             codRodando = true;
@@ -272,16 +300,33 @@ namespace MiguelAngelusCast.Motor
             relogioCod = Stopwatch.StartNew();
             escritor = new Thread(Escrever) { IsBackground = true, Name = "cod escrita", Priority = ThreadPriority.AboveNormal }; escritor.Start();
             escritorAudio = new Thread(EscreverAudio) { IsBackground = true, Name = "cod audio", Priority = ThreadPriority.AboveNormal }; escritorAudio.Start();
+            if (comFaixa2) { escritorAudio2 = new Thread(EscreverAudio2) { IsBackground = true, Name = "cod audio momentos", Priority = ThreadPriority.AboveNormal }; escritorAudio2.Start(); }
             leitor = new Thread(Distribuir) { IsBackground = true, Name = "cod leitura" }; leitor.Start();
             var codAgora = cod; VelocidadeCod = 1;
             erros = new Thread(() => LerErros(codAgora.StandardError)) { IsBackground = true, Name = "cod erros" }; erros.Start();
             // se o codificador não aguenta nem abrir, avisa agora (e não finge que está gravando)
             if (cod.WaitForExit(700))
             {
-                codRodando = false; Thread.Sleep(100); try { canoAudio.Dispose(); } catch { }
+                codRodando = false; Thread.Sleep(100); try { canoAudio.Dispose(); } catch { } try { canoAudio2?.Dispose(); } catch { }
                 return "O codificador não abriu: " + (ultimaLinhaCod ?? "erro desconhecido") + " (detalhes no registro)";
             }
             return null;
+        }
+
+        // (0.1.42) "-thread_queue_size N " se o FFmpeg aceita a opção numa entrada (testado uma vez por executável)
+        static readonly ConcurrentDictionary<string, bool> aceitaFila = new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        static string Fila(string exe, int n) => aceitaFila.GetOrAdd(exe, AceitaFila) ? $"-thread_queue_size {n} " : "";
+        static bool AceitaFila(string exe)
+        {
+            try
+            {
+                using var p = Process.Start(new ProcessStartInfo(exe, "-hide_banner -loglevel error -thread_queue_size 8 -f lavfi -i anullsrc=r=48000 -t 0.1 -f null -") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true });
+                p.StandardError.ReadToEnd();
+                bool ok = p.WaitForExit(8000) && p.ExitCode == 0;
+                if (!ok) Registro.Info("este FFmpeg não aceita -thread_queue_size nas entradas: o codificador abre sem ele (" + Path.GetFileName(Path.GetDirectoryName(exe)) + ")");
+                return ok;
+            }
+            catch { return false; }
         }
 
         internal static string ArgsVideo(string c, int k) => c switch
@@ -420,9 +465,10 @@ namespace MiguelAngelusCast.Motor
         {
             {
                 codRodando = false; Interlocked.Increment(ref geracao);
-                var velho = cod; var canoVelho = canoAudio;
+                var velho = cod; var canoVelho = canoAudio; var canoVelho2 = canoAudio2; canoAudio2 = null;
                 try { velho.StandardInput.Close(); } catch { }
                 try { canoVelho?.Dispose(); } catch { }
+                try { canoVelho2?.Dispose(); } catch { }
                 Task.Run(() => { try { if (!velho.WaitForExit(3000)) velho.Kill(); } catch { } });
                 var erro = GarantirCodificador();
                 // cada destino: o velho fecha direito (o arquivo termina inteiro) e um novo abre com o fluxo novo
@@ -454,6 +500,8 @@ namespace MiguelAngelusCast.Motor
             codRodando = false;
             try { cod.StandardInput.Close(); } catch { }
             try { canoAudio?.Dispose(); } catch { }
+            try { canoAudio2?.Dispose(); } catch { } canoAudio2 = null;
+            FecharEntradaMomento();
             Task.Run(() => { try { if (!cod.WaitForExit(4000)) cod.Kill(); } catch { } });
             Registro.Info($"codificador parado ({QuadrosEnviados} quadros, {QuadrosPerdidos} perdidos)");
         }
@@ -477,7 +525,7 @@ namespace MiguelAngelusCast.Motor
                 if (agora < alvo) { Thread.Sleep(Math.Max(0, (int)(alvo - agora) - 1)); continue; }
                 // (0.1.35, item 36) atraso de até 1 s: alcança mandando o último quadro de novo, sem pular nada (o som segue inteiro);
                 // antes pulava a partir de 4 quadros (~130 ms) e pulava o som junto: cada soluço do processador virava um buraco no som
-                if (agora - alvo > 1000) { long pular = (long)((agora - alvo) / intervalo) - 1; n += pular; Interlocked.Add(ref audioPular, pular * Som.Taxa / Qps); if (agora > 3000) QuadrosPerdidos += pular; }   // nos 3 s iniciais o codificador ainda está abrindo
+                if (agora - alvo > 1000) { long pular = (long)((agora - alvo) / intervalo) - 1; n += pular; Interlocked.Add(ref audioPular, pular * Som.Taxa / Qps); Interlocked.Add(ref audioPular2, pular * Som.Taxa / Qps); if (agora > 3000) QuadrosPerdidos += pular; }   // nos 3 s iniciais o codificador ainda está abrindo
                 if (temQuadro) lock (trava) Buffer.BlockCopy(yuvPronto, 0, buf, 0, buf.Length);
                 try { saida.Write(buf, 0, buf.Length); QuadrosEnviados++; }
                 catch (Exception e) { if (codRodando && g == geracao) { ErroCod = "o codificador parou"; Registro.Erro("escrever no codificador", e); } break; }
@@ -527,11 +575,133 @@ namespace MiguelAngelusCast.Motor
                 double alvo = n * 10.0, agora = rel.Elapsed.TotalMilliseconds;
                 if (agora < alvo) { Thread.Sleep(Math.Max(1, (int)(alvo - agora))); continue; }
                 if (Som != null) Som.Ler(amostras, bloco); else Array.Clear(amostras, 0, amostras.Length);
+                if (!comFaixa2) MedirParte(amostras);
                 Buffer.BlockCopy(amostras, 0, bytes, 0, bytes.Length);
                 try { cano.Write(bytes, 0, bytes.Length); ultAudio = Environment.TickCount64; }
                 catch (Exception e) { if (codRodando && g == geracao) Registro.Erro("escrever áudio", e); break; }
                 n++;
             }
+        }
+
+        // ---------- (0.1.42) som dos momentos por uma entrada própria (2ª faixa do codificador) ----------
+        // Mesmo relógio e mesmos pulos da 1ª faixa: a gravação do momento fica sincronizada como a da mistura.
+        void EscreverAudio2()
+        {
+            const int bloco = Som.Taxa / 100;
+            var amostras = new float[bloco * 2]; var bytes = new byte[bloco * 8];
+            var cano = canoAudio2; var rel = relogioCod; int g = geracao; var ent = entMomento;
+            if (cano == null) return;
+            try { if (!cano.WaitForConnectionAsync().Wait(15000)) { Registro.Info("o codificador não abriu o som dos momentos"); return; } }
+            catch (Exception e) { if (codRodando && g == geracao) Registro.Erro("cano do som dos momentos", e); return; }
+            long n = 0;
+            while (codRodando && g == geracao)
+            {
+                long pular = Interlocked.Exchange(ref audioPular2, 0);
+                if (pular > 0) n += pular / bloco;
+                double alvo = n * 10.0, agora = rel.Elapsed.TotalMilliseconds;
+                if (agora < alvo) { Thread.Sleep(Math.Max(1, (int)(alvo - agora))); continue; }
+                if (ent != null) ent.Ler(amostras, bloco); else Array.Clear(amostras, 0, amostras.Length);
+                MedirParte(amostras);
+                Buffer.BlockCopy(amostras, 0, bytes, 0, bytes.Length);
+                try { cano.Write(bytes, 0, bytes.Length); }
+                catch (Exception e) { if (codRodando && g == geracao) Registro.Erro("escrever o som dos momentos", e); break; }
+                n++;
+            }
+        }
+        // abre (ou mantém) a entrada escolhida; sem entrada escolhida, ou se ela não abriu, os momentos usam a mistura
+        void AbrirEntradaMomento()
+        {
+            var id = Cfg.SomMomentos ?? "";
+            if (!id.StartsWith("wasapi:")) { FecharEntradaMomento(); comFaixa2 = false; return; }
+            var (e, d) = Canais(Cfg.SomMomentosCanais);
+            var chave = id + "|" + e + "," + d;
+            if (entMomento != null && entMomentoChave != chave) FecharEntradaMomento();
+            if (entMomento == null)
+            {
+                entMomento = new EntradaExtra(id, e, d); entMomentoChave = chave;
+                Registro.Info($"som dos momentos: {entMomento.Nome} canais {Cfg.SomMomentosCanais} ({entMomento.Estado})");
+            }
+            comFaixa2 = entMomento.Estado == "ok";
+            if (!comFaixa2) { Registro.Info("som dos momentos: a entrada não abriu, os momentos usam a mistura do Cast"); FecharEntradaMomento(); }
+        }
+        void FecharEntradaMomento() { try { entMomento?.Dispose(); } catch { } entMomento = null; entMomentoChave = null; }
+        // "1,2" → (0,1); "8" → (7,7)
+        static (int, int) Canais(string s)
+        {
+            var p = (s ?? "").Split(',').Select(x => int.TryParse(x.Trim(), out var v) ? v - 1 : -1).Where(v => v >= 0).ToArray();
+            return p.Length == 0 ? (0, 1) : p.Length == 1 ? (p[0], p[0]) : (p[0], p[1]);
+        }
+        public string EstadoSomMomentos => !(Cfg.SomMomentos ?? "").StartsWith("wasapi:") ? "" : entMomento != null ? entMomento.Nome + " · " + entMomento.Estado : codRodando ? "a entrada não abriu (usando a mistura)" : "abre junto com a gravação do momento";
+        // troca a fonte: com o codificador ligado só vale ao religar (não derruba a live por isso)
+        public string MudarSomMomentos(string fonte, string canais)
+        {
+            lock (trava)
+            {
+                Cfg.SomMomentos = (fonte ?? "").StartsWith("wasapi:") ? fonte : "";
+                if (!string.IsNullOrWhiteSpace(canais)) Cfg.SomMomentosCanais = canais.Trim();
+                Salvar();
+                Registro.Info("som dos momentos: " + (Cfg.SomMomentos == "" ? "a mistura do Cast" : Cfg.SomMomentos + " canais " + Cfg.SomMomentosCanais));
+                if (!codRodando) return null;
+                if (!AoVivo && !Gravando && ParteNome == null) { PararCodificadorSeOcioso(); return null; }
+                return "Vale quando o codificador religar (na próxima gravação ou live). Com a live no ar o Cast não reinicia por isso.";
+            }
+        }
+
+        // ---------- (0.1.42) medidor do som que vai para o momento + vigia de som baixo/mudo ----------
+        const double LimiteBaixo = -30, LimiteMudo = -55;   // dBFS (RMS) — a live fica por volta de −20 com a fala
+        readonly object travaNivel = new object();
+        double qJanela, qTotal; long nJanela, nTotal; double ultimoNivel = double.NegativeInfinity;
+        int janelasBaixas; DateTime proxAvisoNivel;
+        void MedirParte(float[] a)
+        {
+            if (ParteNome == null) return;
+            double s = 0; for (int i = 0; i < a.Length; i++) s += a[i] * a[i];
+            lock (travaNivel) { qJanela += s; nJanela += a.Length; qTotal += s; nTotal += a.Length; }
+        }
+        void ZerarNivelParte() { lock (travaNivel) { qJanela = qTotal = 0; nJanela = nTotal = 0; ultimoNivel = double.NegativeInfinity; janelasBaixas = 0; proxAvisoNivel = DateTime.Now.AddSeconds(20); } }
+        double NivelTotalParte() { lock (travaNivel) return nTotal == 0 ? double.NegativeInfinity : 10 * Math.Log10(Math.Max(1e-12, qTotal / nTotal)); }
+        static string Db(double v) => double.IsNegativeInfinity(v) || v < -90 ? "mudo" : v.ToString("0", System.Globalization.CultureInfo.InvariantCulture).Replace("-", "−") + " dB";
+        public string NivelParte => ParteNome == null ? "" : Db(ultimoNivel);
+        // chamado ~1 vez por segundo: fecha uma janela a cada 20 s e avisa (no máximo a cada 2 min)
+        public string VigiarMomento()
+        {
+            if (ParteNome == null) return null;
+            double nivel; bool fechou = false;
+            lock (travaNivel)
+            {
+                if (nJanela < Som.Taxa * 2 * 20) return null;
+                nivel = 10 * Math.Log10(Math.Max(1e-12, qJanela / nJanela)); qJanela = 0; nJanela = 0; fechou = true;
+                ultimoNivel = nivel;
+                janelasBaixas = nivel < LimiteBaixo ? janelasBaixas + 1 : 0;
+            }
+            if (!fechou || DateTime.Now < proxAvisoNivel) return null;
+            string fonte = comFaixa2 ? $"a entrada {entMomento?.Nome}" : "a mistura do Cast";
+            if (nivel < LimiteMudo)
+            {
+                proxAvisoNivel = DateTime.Now.AddMinutes(2);
+                Registro.Info($"som do momento \"{ParteNome}\": mudo ({Db(nivel)}) — fonte: {fonte}");
+                return $"🔇 A gravação de \"{ParteNome}\" está MUDA ({fonte}). Confira em Ajustes › Som › Som dos momentos gravados (com a imagem indo para o OBS, a mesa pode não estar chegando ao Cast).";
+            }
+            if (janelasBaixas >= 2)
+            {
+                proxAvisoNivel = DateTime.Now.AddMinutes(3); janelasBaixas = 0;
+                Registro.Info($"som do momento \"{ParteNome}\": baixo ({Db(nivel)}) — fonte: {fonte}");
+                return $"🔉 O som da gravação de \"{ParteNome}\" está muito baixo ({Db(nivel)}; o normal fica perto de −20 dB). " +
+                       (Cfg.NivelarMomentos ? "Depois da Missa o Cast nivela sozinho, mas confira a fonte" : "Confira a fonte") + " em Ajustes › Som › Som dos momentos gravados.";
+            }
+            return null;
+        }
+        // (0.1.42) fila dos momentos que terminaram baixos: o Principal nivela depois da Missa, antes da versão em pé
+        readonly ConcurrentQueue<string> paraNivelar = new ConcurrentQueue<string>();
+        public string ProximoParaNivelar()
+        {
+            while (paraNivelar.TryPeek(out var a))
+            {
+                if (!File.Exists(a)) { paraNivelar.TryDequeue(out _); continue; }
+                if (File.GetLastWriteTime(a) > DateTime.Now.AddSeconds(-20)) return null;   // o arquivo ainda está fechando
+                paraNivelar.TryDequeue(out _); return a;
+            }
+            return null;
         }
 
         // lê o MPEG-TS do codificador e entrega a cada retransmissor
@@ -598,7 +768,7 @@ namespace MiguelAngelusCast.Motor
                     }),
                     gravacao = rets.TryGetValue("gravacao", out var g) ? g.Estado : "",
                     parte = ParteNome ?? "", tempoParte = relParte == null ? "" : relParte.Elapsed.ToString(@"hh\:mm\:ss"),
-                    arquivoParte = ParteNome != null ? Path.GetFileName(arquivoParte) : "", gravarMomentos = Cfg.GravarMomentos, momentosPeloTelao = Cfg.MomentosPeloTelao, gravarComLive = Cfg.GravarAuto == "live", gravarAuto = Cfg.GravarAuto ?? "", gravarAntes = Cfg.GravarAntesMin, gravandoSozinho = Gravando && gravouSozinho, fazerEmPe = Cfg.FazerEmPe, vertical = Vertical.Estado, ocupado = Vertical.Rodando || Cortes.Rodando, nuvemCortes = Nuvem.Homilias.Estado, nuvemRodando = Nuvem.Homilias.Rodando
+                    arquivoParte = ParteNome != null ? Path.GetFileName(arquivoParte) : "", gravarMomentos = Cfg.GravarMomentos, somMomentos = Cfg.SomMomentos ?? "", somMomentosCanais = Cfg.SomMomentosCanais ?? "1,2", somMomentosEstado = EstadoSomMomentos, nivelarMomentos = Cfg.NivelarMomentos, nivelParte = NivelParte, momentosPeloTelao = Cfg.MomentosPeloTelao, gravarComLive = Cfg.GravarAuto == "live", gravarAuto = Cfg.GravarAuto ?? "", gravarAntes = Cfg.GravarAntesMin, gravandoSozinho = Gravando && gravouSozinho, fazerEmPe = Cfg.FazerEmPe, vertical = Vertical.Estado, ocupado = Vertical.Rodando || Cortes.Rodando, nuvemCortes = Nuvem.Homilias.Estado, nuvemRodando = Nuvem.Homilias.Rodando
                 };
             }
         }
@@ -620,6 +790,8 @@ namespace MiguelAngelusCast.Motor
             public Retransmissor(Transmissor t, string id, string nome, string argsSaida, bool rede) { this.t = t; this.id = id; this.nome = nome; this.argsSaida = argsSaida; this.rede = rede; }
 
             public void Iniciar() { ativo = true; new Thread(Laco) { IsBackground = true, Name = "destino " + nome }.Start(); }
+            // (0.1.42) com a 2ª faixa de som (entrada dos momentos), só o momento à parte usa ela; o resto, a 1ª (a mistura)
+            string Mapa() => id == "parte" && t.comFaixa2 ? "-map 0:v:0 -map 0:a:1 " : "-map 0:v:0 -map 0:a:0? ";
             public void Parar() { ativo = false; fila.CompleteAdding(); try { p?.StandardInput.Close(); } catch { } Estado = "parado"; }
 
             // (0.1.35, item 36) quando a internet aperta, joga fora só VÍDEO (como o OBS), nunca som: com mais de ~2 s na fila,
@@ -678,7 +850,7 @@ namespace MiguelAngelusCast.Motor
                     try
                     {
                         Estado = "conectando"; bytes = 0; relKbps.Restart();
-                        p = new Process { StartInfo = new ProcessStartInfo(Ffmpeg, "-hide_banner -loglevel warning -stats_period 2 -stats -f mpegts -i pipe:0 " + argsSaida) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardError = true, CreateNoWindow = true } };
+                        p = new Process { StartInfo = new ProcessStartInfo(Ffmpeg, "-hide_banner -loglevel warning -stats_period 2 -stats -f mpegts -i pipe:0 " + Mapa() + argsSaida) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardError = true, CreateNoWindow = true } };
                         p.Start();
                         var pp = p;
                         new Thread(() => LerErros(pp.StandardError)) { IsBackground = true }.Start();

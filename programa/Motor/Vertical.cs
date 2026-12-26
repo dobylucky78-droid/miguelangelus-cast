@@ -251,6 +251,85 @@ static void Falhou(string arq) { lock (falhou) { falhou.Add(arq); try { File.Wri
             return "asetpts=PTS-STARTPTS";
         }
 
+        // (25/12/2026) acerto do som de um corte JÁ PRONTO: a imagem (com a legenda) é copiada como está, só o som anda.
+        // Leva segundos (não recodifica o vídeo). O corte antigo vai para a Lixeira do Windows; para desfazer, aplicar o contrário.
+        public static void AjustarSom(string arq, int ms, Action<string, string> pronto)
+        {
+            if (Rodando || ms == 0 || !File.Exists(arq)) return;
+            ms = Math.Clamp(ms, -2000, 2000);
+            cts = new CancellationTokenSource(); var ct = cts.Token;
+            tarefa = Task.Run(() =>
+            {
+                string erro = null;
+                var parcial = Path.Combine(Path.GetDirectoryName(arq), Path.GetFileNameWithoutExtension(arq) + ".parcial.mp4");
+                try
+                {
+                    // + atrasa a voz (silêncio no começo); − adianta (corta o começo do som e completa o fim com silêncio)
+                    var af = ms > 0 ? $"adelay={ms}:all=1"
+                        : $"atrim=start={(-ms / 1000.0).ToString("0.###", CultureInfo.InvariantCulture)},asetpts=PTS-STARTPTS,apad";
+                    var args = $"-hide_banner -loglevel error -y -i \"{arq}\" -map 0:v:0 -map 0:a:0 -c:v copy -af \"{af}\" -c:a aac -b:a 160k -shortest -movflags +faststart \"{parcial}\"";
+                    Estado = $"acertando o som de \"{Path.GetFileNameWithoutExtension(arq)}\" ({(ms > 0 ? "+" : "")}{ms} ms)…";
+                    using (var p = Abrir(args, false, Path.GetTempPath()))
+                    {
+                        string linha;
+                        while ((linha = p.StandardError.ReadLine()) != null)
+                        {
+                            if (ct.IsCancellationRequested) { try { p.Kill(); } catch { } ct.ThrowIfCancellationRequested(); }
+                            if (linha.Trim() != "") Registro.Info("ffmpeg (som do corte): " + linha);
+                        }
+                        p.WaitForExit();
+                        if (p.ExitCode != 0 || !File.Exists(parcial) || new FileInfo(parcial).Length < 1000) throw new Exception("o FFmpeg não conseguiu gravar (detalhes no registro)");
+                    }
+                    Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(arq, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+                    File.Move(parcial, arq, true);
+                    Estado = $"✔ som do corte {(ms > 0 ? "atrasado" : "adiantado")} {Math.Abs(ms)} ms";
+                    Registro.Info($"som do corte acertado ({ms} ms): {arq}");
+                }
+                catch (OperationCanceledException) { erro = "interrompido"; Estado = ""; }
+                catch (Exception e) { erro = e.Message; Estado = "não deu para acertar o som: " + e.Message; Registro.Erro("acertar som do corte", e); }
+                try { if (File.Exists(parcial)) File.Delete(parcial); } catch { }
+                pronto?.Invoke(arq, erro);
+            });
+        }
+
+        // (0.1.42) momento gravado com o som baixo (Natal de 25/12/2026: homilia a −32 dB, parecia muda): sobe para o volume
+        // de vídeo de internet (−16 LUFS) e tira o ronco abaixo de 80 Hz. A imagem é copiada como está; o original vai para
+        // a Lixeira do Windows. Roda depois da Missa, antes da versão em pé (que assim já sai com o som bom).
+        public static void NivelarSom(string arq, Action<string, string> pronto)
+        {
+            if (Rodando || !File.Exists(arq)) return;
+            cts = new CancellationTokenSource(); var ct = cts.Token;
+            tarefa = Task.Run(() =>
+            {
+                string erro = null;
+                var parcial = Path.Combine(Path.GetDirectoryName(arq), Path.GetFileNameWithoutExtension(arq) + ".parcial.mp4");
+                try
+                {
+                    var args = $"-hide_banner -loglevel error -y -i \"{arq}\" -map 0:v:0 -map 0:a:0 -c:v copy -af \"highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11\" -ar 48000 -c:a aac -b:a 160k -movflags +faststart \"{parcial}\"";
+                    Estado = $"nivelando o som de \"{Path.GetFileNameWithoutExtension(arq)}\" (ficou baixo)…";
+                    using (var p = Abrir(args, false, Path.GetTempPath()))
+                    {
+                        string linha;
+                        while ((linha = p.StandardError.ReadLine()) != null)
+                        {
+                            if (ct.IsCancellationRequested) { try { p.Kill(); } catch { } ct.ThrowIfCancellationRequested(); }
+                            if (linha.Trim() != "") Registro.Info("ffmpeg (nivelar momento): " + linha);
+                        }
+                        p.WaitForExit();
+                        if (p.ExitCode != 0 || !File.Exists(parcial) || new FileInfo(parcial).Length < 1000) throw new Exception("o FFmpeg não conseguiu gravar (detalhes no registro)");
+                    }
+                    Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(arq, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+                    File.Move(parcial, arq, true);
+                    Estado = $"✔ som de \"{Path.GetFileNameWithoutExtension(arq)}\" nivelado (o original foi para a Lixeira)";
+                    Registro.Info("som do momento nivelado (original na Lixeira): " + arq);
+                }
+                catch (OperationCanceledException) { erro = "interrompido"; Estado = ""; }
+                catch (Exception e) { erro = e.Message; Estado = "não deu para nivelar o som: " + e.Message; Registro.Erro("nivelar som do momento", e); }
+                try { if (File.Exists(parcial)) File.Delete(parcial); } catch { }
+                pronto?.Invoke(arq, erro);
+            });
+        }
+
         static Process Abrir(string args, bool saida, string pasta = null, string exe = null)
         {
             var p = new Process { StartInfo = new ProcessStartInfo(exe ?? Transmissor.Ffmpeg, args) { UseShellExecute = false, RedirectStandardOutput = saida, RedirectStandardError = !saida, CreateNoWindow = true, WorkingDirectory = pasta ?? "" } };

@@ -288,6 +288,7 @@ namespace MiguelAngelusCast
             foreach (var a in folego.Tick(NoAr, mesa, saida, som, ndiSaida)) AvisarTela(a);
             var s1 = som.Vigiar(); if (s1 != null) AvisarTela(s1);
             var s2 = saida.Vigiar(); if (s2 != null) { AvisarTela(s2); EnviarSaidaCfg(); }
+            var s3 = saida.VigiarMomento(); if (s3 != null) AvisarTela(s3);   // (0.1.42) som da gravação do momento baixo/mudo
         }
         void AvisarTela(string t) { Enviar(new { tipo = "aviso", texto = t }); roteiro?.AvisoExtra(t); }
 
@@ -1010,6 +1011,9 @@ namespace MiguelAngelusCast
             }
             if (Vertical.Rodando || Cortes.Rodando || Nuvem.Homilias.Rodando || DateTime.Now < proxEmPe) return;
             proxEmPe = DateTime.Now.AddSeconds(15);
+            // (0.1.42) etapa 1: momento que terminou com o som baixo é nivelado antes de tudo (versão em pé, cortes, nuvem)
+            var baixo = saida.ProximoParaNivelar();
+            if (baixo != null) { Vertical.NivelarSom(baixo, (a, e) => Na(() => { Enviar(saida.Estado()); if (e == null) AvisarTela($"🔊 O som de \"{Path.GetFileNameWithoutExtension(a)}\" estava baixo e foi nivelado (o original foi para a Lixeira)."); })); return; }
             if (saida.Cfg.FazerEmPe)
             {
                 var arq = Vertical.Pendente(saida.Cfg.PastaGravacao, saida.ArquivoParte);
@@ -2149,6 +2153,15 @@ namespace MiguelAngelusCast
                     break;
                 case "gravarMomentos": saida.GravarMomentos = Sim("on"); break;
                 case "momentosPeloTelao": saida.Cfg.MomentosPeloTelao = Sim("on"); saida.Salvar(); Registro.Info("gravar momentos pelo telão (sem transmissão): " + (saida.Cfg.MomentosPeloTelao ? "ligado" : "desligado")); break;
+                // (0.1.42) som dos momentos gravados: a mistura do Cast ou uma entrada só para a gravação (canais "1,2" / "8")
+                case "somMomentos":
+                    {
+                        var aviso = saida.MudarSomMomentos(Txt("fonte") ?? "", Txt("canais"));
+                        if (aviso != null) AvisarTela("🎙 " + aviso);
+                        Enviar(saida.Estado());
+                    }
+                    break;
+                case "nivelarMomentos": saida.Cfg.NivelarMomentos = Sim("on"); saida.Salvar(); Enviar(saida.Estado()); break;
                 case "gravarComLive": saida.GravarComLive = Sim("on"); break;
                 // (0.1.19) nunca / com a live / 1ª câmera no Programa / horário (com os minutos de antecedência)
                 case "gravarAuto":
