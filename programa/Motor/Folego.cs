@@ -12,8 +12,10 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 namespace MiguelAngelusCast.Motor
 {
@@ -114,18 +116,47 @@ namespace MiguelAngelusCast.Motor
                     var arq = Path.Combine(pasta, "desempenho-" + dia + ".csv");
                     bool novo = !File.Exists(arq);
                     csv = new StreamWriter(new FileStream(arq, FileMode.Append, FileAccess.Write, FileShare.ReadWrite), new UTF8Encoding(novo));
-                    if (novo) csv.WriteLine("hora;cpu_total;cpu_cast;mesa_qps;mesa_ms;mesa_atrasos;cod_velocidade;kbps;ao_vivo;gravando;momento;ndi_recebendo;ndi_enviados;ndi_descartados;som_faltas;som_descartes;som_ms_sem_entrada;som_reaberturas;cod_reinicios_som;alivio");
+                    if (novo) csv.WriteLine("hora;cpu_total;cpu_cast;mesa_qps;mesa_ms;mesa_atrasos;cod_velocidade;kbps;ao_vivo;gravando;momento;ndi_recebendo;ndi_enviados;ndi_descartados;som_faltas;som_descartes;som_ms_sem_entrada;som_reaberturas;cod_reinicios_som;alivio;som_saida_amostras;som_saida_espera_max_ms;rede_kbps_enviado;rede_fila_kb;som_anel_ms;som_deriva_pct;som_taxa_medida");
                     diaCsv = dia;
                     foreach (var f in Directory.GetFiles(pasta, "desempenho-*.csv"))
                         try { if (File.GetLastWriteTime(f) < DateTime.Now.AddDays(-30)) File.Delete(f); } catch { }
                 }
                 string F(double d) => double.IsNaN(d) ? "" : d.ToString("0.#", I);
+                var rede = saida.EnvioRede();
                 csv.WriteLine(string.Join(";", DateTime.Now.ToString("HH:mm:ss"), F(CpuTotal), F(CpuCast), F(mesa.QpsReal), F(mesa.MsQuadro), mesa.Atrasos,
                     saida.Codificando ? F(saida.VelocidadeCod) : "", saida.Cfg.Kbps, saida.AoVivo ? 1 : 0, saida.Gravando ? 1 : 0, saida.ParteNome != null ? 1 : 0,
-                    ndi?.Conexoes ?? 0, ndi?.Enviados ?? 0, ndi?.Descartados ?? 0, som.Faltas, som.Descartes, Math.Min(som.MsSemSom, 999999), som.Reaberturas, saida.ReiniciosDoSom, Aliviando ? 1 : 0));
+                    ndi?.Conexoes ?? 0, ndi?.Enviados ?? 0, ndi?.Descartados ?? 0, som.Faltas, som.Descartes, Math.Min(som.MsSemSom, 999999), som.Reaberturas, saida.ReiniciosDoSom, Aliviando ? 1 : 0,
+                    // (0.1.46) a saída do som: amostras por canal entregues no último segundo (esperado 48000) e a maior espera na escrita
+                    Interlocked.Exchange(ref saida.AudioBlocos, 0) * (Som.Taxa / 100), Interlocked.Exchange(ref saida.AudioEsperaMaxMs, 0), rede.kbps, rede.filaKB, F(som.AnelMs), som.DerivaPct.ToString("0.###", I), som.TaxaMedida));
                 if (++linhas % 10 == 0) csv.Flush();
+                // (0.1.46) Missa de 27/12/2026: o PC foi a 100% e não dava para saber quem gastou o resto. Acima de 90%, no máximo a
+                // cada 30 s, anota no registro os 5 programas que mais gastaram no segundo seguinte.
+                if (CpuTotal >= 90 && DateTime.Now >= proxTop) { proxTop = DateTime.Now.AddSeconds(30); _ = System.Threading.Tasks.Task.Run(AnotarTop5); }
             }
             catch (Exception e) { Registro.Erro("desempenho.csv", e); try { csv?.Dispose(); } catch { } csv = null; }
+        }
+        DateTime proxTop;
+        static void AnotarTop5()
+        {
+            try
+            {
+                static System.Collections.Generic.Dictionary<int, (string nome, TimeSpan t)> Foto()
+                {
+                    var d = new System.Collections.Generic.Dictionary<int, (string, TimeSpan)>();
+                    foreach (var p in System.Diagnostics.Process.GetProcesses())
+                        using (p) try { d[p.Id] = (p.ProcessName, p.TotalProcessorTime); } catch { }
+                    return d;
+                }
+                var a = Foto(); var rel = System.Diagnostics.Stopwatch.StartNew();
+                System.Threading.Thread.Sleep(1000);
+                var b = Foto(); double ms = rel.Elapsed.TotalMilliseconds * Environment.ProcessorCount;
+                var top = b.Where(kv => a.ContainsKey(kv.Key))
+                           .Select(kv => (kv.Value.nome, pct: (kv.Value.t - a[kv.Key].t).TotalMilliseconds * 100 / ms))
+                           .GroupBy(x => x.nome).Select(gr => (nome: gr.Key, pct: gr.Sum(x => x.pct)))
+                           .OrderByDescending(x => x.pct).Take(5);
+                Registro.Info("processador acima de 90%: " + string.Join(", ", top.Select(x => $"{x.nome} {x.pct:0}%")));
+            }
+            catch { }
         }
 
         public void Dispose() { try { csv?.Dispose(); } catch { } csv = null; }

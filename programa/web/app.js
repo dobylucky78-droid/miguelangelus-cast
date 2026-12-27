@@ -120,7 +120,7 @@ if (NO_APP) {
     else if (m.tipo === 'capaImg') { if (m.modo === 'mini') $('#inCapa').src = 'data:image/jpeg;base64,' + m.img; else if (m.modo === CP.modo) { $('#cpImg').src = 'data:image/jpeg;base64,' + m.img; CP.caixas = m.caixas || {}; renderCaixas(); } }
     else if (m.tipo === 'rotVideoEscolhido') videoEscolhido(m);
     else if (m.tipo === 'somCfg') renderSomCfg(m);
-    else if (m.tipo === 'saidaCfg') { renderAjSaida(m); $('#ajNdiSaida').checked = !!m.ndiSaida; $('#ajNdiNome').textContent = m.ndiSaidaNome || ''; $('#ajNdiEstado').textContent = m.ndiSaida ? (m.ndiSaidaEstado || '') : ''; }
+    else if (m.tipo === 'saidaCfg') { renderAjSaida(m); $('#ajMarcaTeste').checked = !!m.marcaTeste; $('#ajNdiSaida').checked = !!m.ndiSaida; $('#ajNdiNome').textContent = m.ndiSaidaNome || ''; $('#ajNdiEstado').textContent = m.ndiSaida ? (m.ndiSaidaEstado || '') : ''; }
     else if (m.tipo === 'equipamentos') mostrarEquip(m);   // (0.1.37)
     else if (m.tipo === 'codificadores') {
       codTestados = m.lista;
@@ -567,6 +567,7 @@ $('#ajKbps').onchange = $('#ajCod').onchange = $('#ajAltura').onchange = $('#ajM
 $('#ajQualAuto').onchange = e => enviar({ tipo: 'qualidadeAuto', on: e.target.checked });   // (0.1.23)
 $('#ajWebcamRes').onchange = e => enviar({ tipo: 'webcamResolucao', res: e.target.value });   // (0.1.40)
 // (0.1.37) equipamentos: lidos ao abrir o Cast e por este botão
+$('#ajMarcaTeste').onchange = e => enviar({ tipo: 'marcaTeste', on: e.target.checked });   // (0.1.46)
 $('#ajNdiSaida').onchange = e => { $('#ajNdiEstado').textContent = e.target.checked ? 'ligando…' : ''; enviar({ tipo: 'ndiSaida', on: e.target.checked }); };
 $('#ajPerfil').onchange =e => enviar({ tipo: 'trocarPerfil', perfil: e.target.value });
 $('#ajEquip').onclick = () => { $('#ajEquipLista').textContent = 'procurando…'; enviar({ tipo: 'procurarEquipamentos' }); };

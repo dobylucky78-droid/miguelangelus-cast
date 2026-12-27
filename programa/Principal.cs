@@ -273,7 +273,8 @@ namespace MiguelAngelusCast
                         if (!saida.AoVivo || saida.Cfg.Kbps != mandando) return;
                         bool ruim = recebido > 0 && recebido < mandando * 0.7;
                         qRuins = ruim ? qRuins + 1 : 0;
-                        if (ruim) qUltimoRuim = DateTime.Now; if (ruim) Registro.Info($"qualidade: o YouTube recebe {recebido:0} de {mandando} kbps ({estado}) — {qRuins}ª vez");
+                        // (0.1.46) anota toda leitura (antes só as ruins: a falta da linha não provava que a internet estava boa)
+                        if (ruim) qUltimoRuim = DateTime.Now; Registro.Info($"qualidade: o YouTube recebe {recebido:0} de {mandando} kbps ({estado}) — {qRuins}ª vez");
                         if (qRuins >= 2) BaixarQualidade($"o YouTube está recebendo só {recebido:0} de {mandando} kbps");
                     });
                 }
@@ -499,6 +500,10 @@ namespace MiguelAngelusCast
                     som.Mudo = P("ligado") != null ? Liga("ligado") : !som.Mudo;
                     Registro.Info(som.Mudo ? "som mudo (botão)" : "som de volta (botão)");
                     r = som.Mudo ? "Som MUDO" : "Som de volta"; break;
+                case "marca-teste":
+                    // (0.1.46) liga/desliga a marca de teste no rodapé (versão, configuração e hora); reinicia o codificador se estiver no ar
+                    { var e3 = saida.TrocarMarcaTeste(P("ligado") != null ? Liga("ligado") : !saida.Cfg.MarcaTeste); if (e3 != null) Aviso(e3); }
+                    r = saida.Cfg.MarcaTeste ? "Marca de teste ligada" : "Marca de teste desligada"; break;
                 case "gravar":
                     if (!GravLigada) { var e = Gravar(true); Aviso(e); r = e == null ? "Gravando" + (ObsManda ? " (OBS)" : "") : "!" + e; }
                     else if (Confirmou("gravar")) { Aviso(Gravar(false)); r = "Gravação parada" + (ObsManda ? " (OBS)" : ""); }
@@ -738,7 +743,7 @@ namespace MiguelAngelusCast
             mesaAltura = mesa.AlturaMesaDoPerfil(PerfilLocal.Atual), mesaAgora = mesa.Cfg.Altura,   // (0.1.44)
             mesaMontagem = mesa.MontagemDoPerfil(PerfilLocal.Atual), montagemAgora = mesa.MontagemAgora,   // (0.1.45) placa de vídeo
             ndiComMesa = saida.Cfg.NdiComMesa, ndiSaida = saida.Cfg.NdiSaida, ndiSaidaEstado = ndiSaida?.Estado ?? "", ndiSaidaNome = Environment.MachineName + " (" + NdiSaida.Nome + ")",   // (0.1.37)
-            tipo = "saidaCfg", kbps = saida.Cfg.Kbps, codificador = saida.Cfg.Codificador, detectado = saida.Cfg.CodificadorDetectado, qualidadeAuto = saida.Cfg.QualidadeAuto, altura = saida.Cfg.AlturaSaida,
+            tipo = "saidaCfg", marcaTeste = saida.Cfg.MarcaTeste, kbps = saida.Cfg.Kbps, codificador = saida.Cfg.Codificador, detectado = saida.Cfg.CodificadorDetectado, qualidadeAuto = saida.Cfg.QualidadeAuto, altura = saida.Cfg.AlturaSaida,
             pasta = saida.Cfg.PastaGravacao, temFfmpeg = File.Exists(Transmissor.Ffmpeg),
             destinos = saida.Cfg.Destinos.Select(x => new { id = x.Id, nome = x.Nome, tipo = x.Tipo, servidor = x.Servidor, ligado = x.Ligado, chave = Cofre.Mascara("chave:" + x.Id) })
         });
@@ -2120,7 +2125,14 @@ namespace MiguelAngelusCast
                         int k = Math.Clamp(Num("kbps", saida.Cfg.Kbps), 1000, 12000);
                         bool trocouCod = Txt("codificador") != null && Txt("codificador") != saida.Cfg.Codificador;
                         if (Txt("codificador") != null) saida.Cfg.Codificador = Txt("codificador");
-                        if (k != saida.Cfg.Kbps) { var e2 = saida.TrocarKbps(k, "escolhida no Ajustes"); if (e2 != null) Enviar(new { tipo = "aviso", texto = e2 }); }
+                        if (k != saida.Cfg.Kbps)
+                        {
+                            // (0.1.46) Missa de 27/12/2026: escolheu 1800 no ar e a taxa dinâmica voltou para 2500 0,8 s depois (a live tinha
+                            // começado em 2500 e fazia 10 min sem sinal ruim) — dois reinícios do codificador seguidos. A escolha à mão passa a
+                            // ser o novo teto da live e a taxa dinâmica espera 10 min antes de pensar em subir.
+                            if (saida.AoVivo) { qKbpsInicio = k; qUltimoRuim = DateTime.Now; qEsperaAte = DateTime.Now.AddSeconds(90); qProxYt = qEsperaAte.AddSeconds(30); }
+                            var e2 = saida.TrocarKbps(k, "escolhida no Ajustes"); if (e2 != null) Enviar(new { tipo = "aviso", texto = e2 });
+                        }
                         int alt = Num("altura", saida.Cfg.AlturaSaida);   // (0.1.25)
                         if (alt != saida.Cfg.AlturaSaida) { var e3 = saida.TrocarAltura(alt, "escolhida no Ajustes"); if (e3 != null) Enviar(new { tipo = "aviso", texto = e3 }); }
                         saida.Salvar();
@@ -2166,6 +2178,9 @@ namespace MiguelAngelusCast
                         obs.Salvar(); Enviar(obs.Js()); break;
                     }
                 case "obsEstado": Enviar(obs.Js()); break;
+                case "marcaTeste":   // (0.1.46) Ajustes → Transmissão → Marca de teste
+                    { var e4 = saida.TrocarMarcaTeste(Sim("on")); if (e4 != null) Enviar(new { tipo = "aviso", texto = e4 }); EnviarSaidaCfg(); }
+                    break;
                 case "ndiSaida":   // (0.1.37) Ajustes → Saída NDI para o OBS
                     saida.Cfg.NdiSaida = Sim("on"); saida.Salvar(); ndiSaida?.Ligar(saida.Cfg.NdiSaida); EnviarSaidaCfg();
                     _ = System.Threading.Tasks.Task.Delay(3000).ContinueWith(_ => Na(EnviarSaidaCfg));   // o estado muda quando o NDI abre

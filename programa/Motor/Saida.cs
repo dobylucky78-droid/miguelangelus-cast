@@ -30,6 +30,8 @@ namespace MiguelAngelusCast.Motor
         public int Kbps { get; set; } = 4500;
         public int KbpsAudio { get; set; } = 160;
         public string Codificador { get; set; } = "auto";
+        // (0.1.46) Marca de teste: escreve no rodapé da imagem a versão, a configuração e a hora (para comparar trechos da live depois)
+        public bool MarcaTeste { get; set; }
         public string CodificadorDetectado { get; set; }
         public string PastaGravacao { get; set; }
         public bool GravarMomentos { get; set; } = true;   // (0.1.15) grava à parte os momentos marcados (a Homilia vem marcada)
@@ -115,11 +117,21 @@ namespace MiguelAngelusCast.Motor
             if (Cfg.AlturaSaida != 720) Cfg.AlturaSaida = 1080;
         }
         // (0.1.25) "-vf scale=…" quando a saída é menor que a mesa (o FFmpeg reduz; leve para o computador)
-        string ArgsEscala()
+        string ArgsEscala(string cod = null)
         {
-            int a = Cfg.AlturaSaida; if (a >= A || a <= 0) return "";
-            int l = (int)Math.Round(L * (double)a / A / 2) * 2;
-            return $"-vf scale={l}:{a}:flags=bicubic ";
+            var filtros = new List<string>();
+            int a = Cfg.AlturaSaida;
+            if (a < A && a > 0) { int l = (int)Math.Round(L * (double)a / A / 2) * 2; filtros.Add($"scale={l}:{a}:flags=bicubic"); }
+            if (Cfg.MarcaTeste)
+            {
+                int alt = a < A && a > 0 ? a : A;
+                string nomeCod = cod switch { "h264_nvenc" => "NVIDIA", "h264_qsv" => "Intel", "h264_amf" => "AMD", "libopenh264" => "processador", _ => cod ?? "" };
+                string versao = typeof(SaidaCfg).Assembly.GetName().Version?.ToString(3) ?? "";
+                int fs = Math.Max(16, alt / 26);
+                filtros.Add($"drawtext=fontfile='C\\:/Windows/Fonts/arialbd.ttf':text='TESTE {versao}  {alt}p {Cfg.Kbps} kbps {nomeCod}  %{{localtime\\:%H\\\\\\:%M\\\\\\:%S}}'" +
+                            $":x=20:y=h-th-20:fontsize={fs}:fontcolor=yellow:box=1:boxcolor=black@0.6:boxborderw=8");
+            }
+            return filtros.Count == 0 ? "" : "-vf \"" + string.Join(",", filtros) + "\" ";
         }
         public string ResolucaoSaida => Cfg.AlturaSaida >= A ? $"{L}x{A}" : $"{(int)Math.Round(L * (double)Cfg.AlturaSaida / A / 2) * 2}x{Cfg.AlturaSaida}";
         public static readonly string[] ModosGravarAuto = { "", "live", "camera", "horario" };
@@ -289,7 +301,7 @@ namespace MiguelAngelusCast.Motor
                        $"{Fila(exeCod, 16)}-f rawvideo -pix_fmt yuv420p -video_size {L}x{A} -framerate {Qps} -i pipe:0 " +
                        $"{Fila(exeCod, 1024)}-f f32le -ar {Som.Taxa} -ac 2 -i \\\\.\\pipe\\{nomeCano} " +
                        (comFaixa2 ? $"{Fila(exeCod, 1024)}-f f32le -ar {Som.Taxa} -ac 2 -i \\\\.\\pipe\\{nomeCano2} " : "") +
-                       $"-map 0:v -map 1:a {(comFaixa2 ? "-map 2:a " : "")}{ArgsEscala()}{ArgsVideo(c, Cfg.Kbps)} -g {Qps * 2} -keyint_min {Qps * 2} " +
+                       $"-map 0:v -map 1:a {(comFaixa2 ? "-map 2:a " : "")}{ArgsEscala(c)}{ArgsVideo(c, Cfg.Kbps)} -g {Qps * 2} -keyint_min {Qps * 2} " +
                        $"-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv " +
                        $"-c:a aac -b:a {Cfg.KbpsAudio}k -ar 48000 -bsf:v h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0,dump_extra -f mpegts -flush_packets 1 pipe:1";
             cod = new Process { StartInfo = new ProcessStartInfo(exeCod, args) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true } };
@@ -334,7 +346,9 @@ namespace MiguelAngelusCast.Motor
             "h264_mf" => $"-c:v h264_mf -rate_control cbr -scenario live_streaming -b:v {k}k",
             "libopenh264" => $"-c:v libopenh264 -rc_mode bitrate -b:v {k}k -allow_skip_frames 0",
             "h264_qsv" => $"-c:v h264_qsv -preset veryfast -look_ahead 0 -b:v {k}k -maxrate {k}k",
-            "h264_nvenc" => $"-c:v h264_nvenc -preset p4 -tune ll -rc cbr -b:v {k}k",
+            // (0.1.46) igual ao OBS da igreja (27/12/2026, mesma GTX 1050 Ti): p5 + hq + 2 B-frames + AQ + high. O "ll" trocava
+            // qualidade por atraso, o que a live do YouTube não precisa.
+            "h264_nvenc" => $"-c:v h264_nvenc -preset p5 -tune hq -rc cbr -b:v {k}k -maxrate {k}k -bufsize {k * 2}k -bf 2 -spatial-aq 1 -profile:v high",
             "h264_amf" => $"-c:v h264_amf -usage lowlatency -rc cbr -b:v {k}k",
             _ => $"-c:v {c} -b:v {k}k"
         };
@@ -437,6 +451,17 @@ namespace MiguelAngelusCast.Motor
                 return Reiniciar();
             }
         }
+        // (0.1.46) liga/desliga a marca de teste; no ar, reinicia o codificador para ela aparecer/sumir
+        public string TrocarMarcaTeste(bool ligada)
+        {
+            lock (trava)
+            {
+                Cfg.MarcaTeste = ligada; Salvar();
+                Registro.Info("marca de teste " + (ligada ? "LIGADA" : "desligada"));
+                if (!codRodando) return null;
+                return Reiniciar();
+            }
+        }
         // (0.1.25) troca a resolução de saída; com a live/gravação no ar reinicia o codificador (~3 s), como a troca de kbps
         public string TrocarAltura(int altura, string motivo)
         {
@@ -459,6 +484,16 @@ namespace MiguelAngelusCast.Motor
                 int a = 0; bool d = false;
                 foreach (var r in rets.Values) if (r.Rede) { a += r.Apertos; d |= r.Descartando; }
                 return (a, d);
+            }
+        }
+        // (0.1.46) para o desempenho.csv: soma do que os destinos de rede estão de fato mandando e a maior fila esperando a internet
+        public (int kbps, long filaKB) EnvioRede()
+        {
+            lock (trava)
+            {
+                int k = 0; long f = 0;
+                foreach (var r in rets.Values) if (r.Rede) { k += r.Kbps; f = Math.Max(f, r.NaFila / 1024); }
+                return (k, f);
             }
         }
         string Reiniciar()
@@ -577,11 +612,18 @@ namespace MiguelAngelusCast.Motor
                 if (Som != null) Som.Ler(amostras, bloco); else Array.Clear(amostras, 0, amostras.Length);
                 if (!comFaixa2) MedirParte(amostras);
                 Buffer.BlockCopy(amostras, 0, bytes, 0, bytes.Length);
+                long t0 = Stopwatch.GetTimestamp();
                 try { cano.Write(bytes, 0, bytes.Length); ultAudio = Environment.TickCount64; }
                 catch (Exception e) { if (codRodando && g == geracao) Registro.Erro("escrever áudio", e); break; }
+                // (0.1.46) medir a SAÍDA do som (pedido da medição de 27/12): blocos entregues e quanto a escrita ficou presa
+                long esperou = (Stopwatch.GetTimestamp() - t0) * 1000 / Stopwatch.Frequency;
+                Interlocked.Increment(ref AudioBlocos);
+                long m; while (esperou > (m = Interlocked.Read(ref AudioEsperaMaxMs)) && Interlocked.CompareExchange(ref AudioEsperaMaxMs, esperou, m) != m) { }
                 n++;
             }
         }
+        // (0.1.46) lidos e zerados a cada segundo pelo Fôlego (desempenho.csv): blocos de 10 ms entregues ao codificador e a maior espera na escrita
+        public long AudioBlocos, AudioEsperaMaxMs;
 
         // ---------- (0.1.42) som dos momentos por uma entrada própria (2ª faixa do codificador) ----------
         // Mesmo relógio e mesmos pulos da 1ª faixa: a gravação do momento fica sincronizada como a da mistura.
@@ -800,6 +842,7 @@ namespace MiguelAngelusCast.Motor
             const int PidVideo = 0x100;
             long naFila; volatile bool descartandoVideo; long videoDescartado;
             public int Apertos; public bool Descartando => descartandoVideo;   // (0.1.40) para a taxa dinâmica
+            public long NaFila => Interlocked.Read(ref naFila);                  // (0.1.46) para o desempenho.csv
             public void Enviar(byte[] buf, int n)
             {
                 if (!ativo || fila.IsAddingCompleted) return;
@@ -850,7 +893,13 @@ namespace MiguelAngelusCast.Motor
                     try
                     {
                         Estado = "conectando"; bytes = 0; relKbps.Restart();
-                        p = new Process { StartInfo = new ProcessStartInfo(Ffmpeg, "-hide_banner -loglevel warning -stats_period 2 -stats -f mpegts -i pipe:0 " + Mapa() + argsSaida) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardError = true, CreateNoWindow = true } };
+                        // (0.1.46) Missa de 27/12/2026: a live fritava e a gravação local (o mesmo AAC) soava bem. Ao passar o AAC do
+                        // MPEG-TS adiante com "-c copy -bsf:a aac_adtstoasc", o FFmpeg escreve o cabeçalho antes de o filtro ter a
+                        // configuração: o FLV do YouTube começava com um cabeçalho de som VAZIO (e só depois o certo) e o MP4 ficava
+                        // sem a configuração do AAC (navegador/celular mudos). Agora cada destino codifica o som de novo (AAC, ~1% de
+                        // um núcleo): o cabeçalho já sai certo desde o início. O vídeo continua só copiado.
+                        var args = argsSaida.Replace("-c copy -bsf:a aac_adtstoasc", $"-c:v copy -c:a aac -b:a {t.Cfg.KbpsAudio}k -ar 48000");
+                        p = new Process { StartInfo = new ProcessStartInfo(Ffmpeg, "-hide_banner -loglevel warning -stats_period 2 -stats -f mpegts -i pipe:0 " + Mapa() + args) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardError = true, CreateNoWindow = true } };
                         p.Start();
                         var pp = p;
                         new Thread(() => LerErros(pp.StandardError)) { IsBackground = true }.Start();

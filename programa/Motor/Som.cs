@@ -242,6 +242,9 @@ namespace MiguelAngelusCast.Motor
         // para o relógio da placa e o do computador andarem juntos — sem jogar som fora nem completar com silêncio.
         int taxaDeclarada; long quadrosMedidos; System.Diagnostics.Stopwatch relMedida; double corrDeriva;
         public int TaxaMedida { get; private set; }   // 0 = ainda medindo
+        // (0.1.46) para o desempenho.csv (medição de 27/12/2026): quanto som está guardado no anel e a correção de deriva aplicada
+        public double AnelMs { get { lock (trava) return qtd / 2 * 1000.0 / Taxa; } }
+        public double DerivaPct => corrDeriva * 100;
         void PrepararConversao(int taxa)
         {
             taxaEntrada = taxaDeclarada = taxa; TaxaMedida = 0; quadrosMedidos = 0; relMedida = null; corrDeriva = 0;
