@@ -119,6 +119,7 @@ namespace MiguelAngelusCast.Rastreio
 
         public string Conectar(string nome, bool leve)
         {
+            Acordar();
             Atualizar();
             int i; lock (travaImg) i = fontes.FindIndex(f => f.Key == nome);
             if (i < 0) return "Câmera NDI não encontrada: " + nome;
@@ -134,6 +135,7 @@ namespace MiguelAngelusCast.Rastreio
         public string ConectarUsb(Motor.CameraCfg c)
         {
             if (c == null || !c.Usb) return "câmera USB não encontrada";
+            Acordar();
             var r = receptor; receptor = null; r?.Dispose();
             usbCam = c; receptor = new ReceptorWebcam(c.Dispositivo);
             conectouEm = DateTime.Now; trocouParaCompleto = true; vx = float.NaN; largura = 0;
@@ -185,6 +187,31 @@ namespace MiguelAngelusCast.Rastreio
             return null;
         }
 
+        // (0.1.44) pedido de 26/12/2026: o rastreio só trabalha com uma cena/momento de achar ou seguir NO AR (nem na prévia).
+        // Antes, depois de aberto uma vez, ele ficava recebendo a câmera pelo NDI e procurando rostos 10 vezes por segundo até
+        // fechar o Cast. Descansando: sem receber a câmera, sem análise e sem a conexão de movimento; o cadastro em uso fica na
+        // memória. Quem precisa dele (o roteiro, a cena manual, a aba "Câmera que segue", o 🎯 do treinamento) o acorda.
+        volatile bool dormindo;
+        public bool Dormindo => dormindo;
+        public void Dormir()
+        {
+            if (dormindo) return;
+            dormindo = true;
+            if (real) LigarReal(false);
+            pedirMaior = false; pedirSoltar = true;
+            var r = receptor; receptor = null; usbCam = null; FonteConectada = null; largura = 0;
+            try { r?.Dispose(); } catch (Exception e) { Registro.Erro("rastreio: soltar a câmera", e); }
+            estado = "descansando";
+            Linha1 = "Descansando: nenhuma cena com achar/seguir no ar (a câmera não está sendo vista nem movida)."; Linha2 = Linha3 = "";
+            tel.Evento("Descansando (nenhuma cena com achar/seguir no ar)"); Registro.Info("rastreio: descansando (fora do ar)");
+        }
+        public void Acordar()
+        {
+            if (!dormindo) return;
+            dormindo = false; Linha1 = "Acordando: conectando na câmera…";
+            tel.Evento("Acordou"); Registro.Info("rastreio: acordou");
+        }
+
         public void PararCamera() { real = false; try { visca.Parar(); visca.Desconectar(); } catch { } tel.Evento("PARAR CÂMERA apertado"); Registro.Info("rastreio: PARAR CÂMERA"); }
 
         public string Pacote() => tel.Empacotar();
@@ -193,6 +220,7 @@ namespace MiguelAngelusCast.Rastreio
         // a cada segundo: lista de fontes, e se o vídeo leve não chegar, troca para o completo
         void Rotina()
         {
+            if (dormindo) { tel.Salvar(); return; }   // (0.1.44) descansando: não reconecta sozinho
             if (receptor == null)
             {
                 Atualizar();
@@ -268,7 +296,10 @@ namespace MiguelAngelusCast.Rastreio
                     if (r == null || (!analisar && !rapido) || (!rapido && t0 < proximo)) { Thread.Sleep(4); continue; }
                     r.Querer = true;
                     if (!r.Pegar(ref img, out int w, out int h, ref ultimo)) { Thread.Sleep(2); continue; }
-                    proximo = t0 + (Folga ? 0.33 : 0.1); largura = w;   // (0.1.37) processador no limite: 3 análises por segundo em vez de 10 altura = h; analisadoEm = t0;
+                    // (0.1.37) processador no limite: 3 análises por segundo em vez de 10.
+                    // (0.1.44) o comentário da 0.1.37 tinha engolido "altura = h; analisadoEm = t0;": sem isso o vigia achava a
+                    // análise parada e mandava a câmera parar a cada 250 ms enquanto ela seguia (e o toque na imagem ia para o alto)
+                    proximo = t0 + (Folga ? 0.33 : 0.1); largura = w; altura = h; analisadoEm = t0;
                     double dt = ultimoT == 0 ? 0 : Math.Min(0.25, t0 - ultimoT); ultimoT = t0;
                     float mov = Movimento(img, w, h);
 

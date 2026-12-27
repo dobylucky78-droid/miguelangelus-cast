@@ -111,8 +111,10 @@ namespace MiguelAngelusCast.Motor
         public string Programa { get; set; }
         public string Efeito { get; set; } = "esmaecer";   // corte | esmaecer | pagina
         public int DuracaoMs { get; set; } = 500;
-        public int Largura { get; set; } = 1920;
-        public int Altura { get; set; } = 1080;
+        // (0.1.44) tamanho em que a mesa monta as cenas: vem do perfil deste computador (QualidadePerfil.AlturaMesa) ao abrir
+        // o Cast; não vai para o mesa.json (que a nuvem leva para o outro computador)
+        [System.Text.Json.Serialization.JsonIgnore] public int Largura { get; set; } = 1920;
+        [System.Text.Json.Serialization.JsonIgnore] public int Altura { get; set; } = 1080;
         public int Qps { get; set; } = 30;
         public bool Miniaturas { get; set; } = true;       // (0.1.9) miniatura ao vivo em cada botão de cena (Ajustes › Aparência)
         public string WebcamResolucao { get; set; } = "1280x720";   // (0.1.35) tamanho pedido à câmera USB (1280x720 | 1920x1080)
@@ -129,6 +131,12 @@ namespace MiguelAngelusCast.Motor
         public int AlturaSaida { get; set; }          // 1080 | 720
         public string Codificador { get; set; }       // "auto" | h264_nvenc | …
         public string WebcamResolucao { get; set; }   // 1280x720 | 1920x1080 (o que se pede à câmera USB)
+        // (0.1.44) em que tamanho a mesa monta as cenas: 1080 (padrão) ou 720 (≈ metade do trabalho do processador em cada quadro,
+        // e a saída NDI para o OBS também fica menor). Vale ao abrir o Cast.
+        public int AlturaMesa { get; set; }
+        // (0.1.45) onde a mesa monta as cenas: "placa" (padrão, Direct3D 11, como o OBS) ou "processador" (o jeito de antes).
+        // Vale ao abrir o Cast; se a placa não abrir, monta no processador sozinho.
+        public string Montagem { get; set; }
         public QualidadePerfil Copia() => (QualidadePerfil)MemberwiseClone();
     }
 
@@ -170,6 +178,7 @@ namespace MiguelAngelusCast.Motor
             Cfg = Carregar();
             ArrumarPreviewPrograma();   // (0.1.37) preview e programa do perfil deste computador
             AplicarWebcamDoPerfil();    // (0.1.40) tamanho da câmera USB do perfil (sem perfil guardado: o de sempre)
+            AplicarTamanhoDoPerfil();   // (0.1.44) 1080p ou 720p
             laco = new Thread(Rodar) { IsBackground = true, Name = "mesa", Priority = ThreadPriority.AboveNormal };
         }
 
@@ -261,6 +270,74 @@ namespace MiguelAngelusCast.Motor
             if (FonteWebcam.Resolucao != res) { FonteWebcam.Resolucao = res; Registro.Info("câmera USB: " + res.Replace('x', '×') + " (perfil " + PerfilLocal.Atual + ")"); LimparFontes(); }
             Salvar(); Avisar();
         });
+        // (0.1.44) tamanho da mesa do perfil: só ao abrir (a linha da mesa ainda não começou)
+        public int AlturaMesaDoPerfil(string perfil)
+        {
+            lock (travaQual) return Cfg.Qualidade.TryGetValue(perfil ?? "", out var q) && q?.AlturaMesa == 720 ? 720 : 1080;
+        }
+        void AplicarTamanhoDoPerfil()
+        {
+            if (AlturaMesaDoPerfil(PerfilLocal.Atual) == 720) { Cfg.Largura = 1280; Cfg.Altura = 720; }
+            else { Cfg.Largura = 1920; Cfg.Altura = 1080; }
+            Registro.Info($"mesa: cenas montadas em {Cfg.Largura}×{Cfg.Altura} (perfil {PerfilLocal.Atual})");
+        }
+        // (0.1.45) montar na placa de vídeo ou no processador (por perfil, vale ao abrir)
+        public string MontagemDoPerfil(string perfil)
+        {
+            lock (travaQual) return Cfg.Qualidade.TryGetValue(perfil ?? "", out var q) && q?.Montagem == "processador" ? "processador" : "placa";
+        }
+        public void DefinirMontagem(string perfil, string montagem)
+        {
+            if (!PerfilLocal.Nomes.Contains(perfil)) return;
+            lock (travaQual)
+            {
+                if (!Cfg.Qualidade.TryGetValue(perfil, out var q) || q == null) Cfg.Qualidade[perfil] = q = new QualidadePerfil { WebcamResolucao = Cfg.WebcamResolucao };
+                q.Montagem = montagem == "processador" ? "processador" : "placa";
+            }
+            Fazer(Salvar);
+        }
+        // o que está valendo agora: "placa: NVIDIA GeForce …" ou "processador"
+        public volatile string MontagemAgora = "processador";
+        Placa placa;
+        static readonly bool medir = Environment.GetEnvironmentVariable("CAST_MEDIR") == "1";   // só em cópias de teste
+        int segMedidos;
+        // (teste) guarda um quadro em PNG na pasta registro, para comparar placa × processador
+        void FotoDeTeste(Imagem img, string nome)
+        {
+            try
+            {
+                using var b = new System.Drawing.Bitmap(img.L, img.A, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+                var r = b.LockBits(new System.Drawing.Rectangle(0, 0, img.L, img.A), System.Drawing.Imaging.ImageLockMode.WriteOnly, b.PixelFormat);
+                for (int y = 0; y < img.A; y++) System.Runtime.InteropServices.Marshal.Copy(img.Px, y * img.L * 4, r.Scan0 + y * r.Stride, img.L * 4);
+                b.UnlockBits(r);
+                b.Save(Path.Combine(Program.PastaDados, "registro", $"quadro-{nome}-{(placa != null ? "placa" : "processador")}.png"));
+            }
+            catch (Exception e) { Registro.Erro("foto de teste", e); }
+        }
+        // roda o desenho na placa; se der erro, larga a placa (daí em diante tudo no processador) e devolve false
+        bool NaPlaca(Action a)
+        {
+            if (placa == null) return false;
+            try { a(); return true; }
+            catch (Exception e)
+            {
+                Registro.Erro("placa de vídeo: erro ao montar a cena — daqui em diante a mesa monta no processador", e);
+                try { placa.Dispose(); } catch { }
+                placa = null; MontagemAgora = "processador (a placa deu erro)";
+                return false;
+            }
+        }
+
+        public void DefinirAlturaMesa(string perfil, int altura)
+        {
+            if (!PerfilLocal.Nomes.Contains(perfil)) return;
+            lock (travaQual)
+            {
+                if (!Cfg.Qualidade.TryGetValue(perfil, out var q) || q == null) Cfg.Qualidade[perfil] = q = new QualidadePerfil { WebcamResolucao = Cfg.WebcamResolucao };
+                q.AlturaMesa = altura == 720 ? 720 : 1080;
+            }
+            Fazer(Salvar);
+        }
         void AplicarWebcamDoPerfil()
         {
             string r;
@@ -330,7 +407,8 @@ namespace MiguelAngelusCast.Motor
             if (id == Cfg.Programa || id == para) return;                // a que está no ar não sai
             Cfg.Cenas.RemoveAll(c => c.Id == id);
             if (Cfg.Preview == id) Cfg.Preview = CenasVisiveis().FirstOrDefault()?.Id ?? Cfg.Cenas.FirstOrDefault()?.Id;
-            desenhadas.Remove(id);
+            if (desenhadas.Remove(id, out var dd)) placa?.EsquecerConsumidor(dd);
+            foreach (var k in pequenas.Keys.Where(k => k.StartsWith(id + "@")).ToList()) { placa?.EsquecerConsumidor(pequenas[k]); pequenas.Remove(k); }
             LimparFontes(); Salvar(); Avisar();
         });
         public void Mover(string id, int delta) => Fazer(() =>
@@ -751,7 +829,13 @@ namespace MiguelAngelusCast.Motor
                 .Concat(vis.SelectMany(c => c.Camadas ?? new List<Camada>()).Select(k => k.Fonte))
                 .Concat(Cfg.Sobrepor.Select(k => k.Fonte))
                 .SelectMany(s => s != null && (s.StartsWith("recorte:") || s.StartsWith("pedaco:")) && s.Contains('|') ? new[] { s, s.Substring(s.IndexOf('|') + 1) } : new[] { s }));   // a câmera de dentro do recorte / do pedaço
-            foreach (var k in fontes.Keys.Where(k => !usadas.Contains(k)).ToList()) { lidas.Remove(fontes[k]); pms.Remove(fontes[k]); ampliados.Remove(fontes[k]); fontes[k].Dispose(); fontes.Remove(k); }
+            foreach (var k in fontes.Keys.Where(k => !usadas.Contains(k)).ToList())
+            {
+                var fk = fontes[k];
+                lidas.Remove(fk); pms.Remove(fk); placa?.Esquecer(fk);
+                foreach (var a in ampliados.Keys.Where(x => x.f == fk).ToList()) ampliados.Remove(a);
+                fk.Dispose(); fontes.Remove(k);
+            }
         }
 
         readonly Dictionary<Fonte, (long n, Imagem img)> lidas = new Dictionary<Fonte, (long, Imagem)>();
@@ -779,24 +863,42 @@ namespace MiguelAngelusCast.Motor
             if (!c.SemSobrepor && !(c.Fonte ?? "").StartsWith("capa:")) l.AddRange(Cfg.Sobrepor.Where(k => k.Ligada));
             return l;
         }
+        // (0.1.44) tamanho em que a cena está sendo montada agora: o da saída (programa) ou o do monitor/miniatura
+        int dL = 1920, dA = 1080;
         System.Drawing.Rectangle Ret(float x, float y, float l, float a) =>
-            new System.Drawing.Rectangle((int)Math.Round(x * Cfg.Largura), (int)Math.Round(y * Cfg.Altura), Math.Max(1, (int)Math.Round(l * Cfg.Largura)), Math.Max(1, (int)Math.Round(a * Cfg.Altura)));
+            new System.Drawing.Rectangle((int)Math.Round(x * dL), (int)Math.Round(y * dA), Math.Max(1, (int)Math.Round(l * dL)), Math.Max(1, (int)Math.Round(a * dA)));
 
         // a imagem da cena já no tamanho de saída (só redesenha se alguma fonte mudou)
-        Imagem Desenhar(string id)
+        Imagem Desenhar(string id) => Desenhar(id, Cfg.Largura, Cfg.Altura, desenhadas);
+
+        // (0.1.44) prévia e miniaturas montadas já pequenas (640×360 / 192×108). Antes a cena da prévia era montada inteira em
+        // 1080p só para ser reduzida ao monitor da tela — no i3 da igreja era uma segunda cena inteira a cada 2 quadros.
+        // O programa continua no tamanho da saída; se a prévia é a mesma cena do programa, usa a imagem dele (de graça).
+        readonly Dictionary<string, Desenhada> pequenas = new Dictionary<string, Desenhada>();
+        Imagem DesenharPequena(string id, int L, int A) => Desenhar(id, L, A, pequenas, "@" + L);
+
+        Imagem Desenhar(string id, int L, int A, Dictionary<string, Desenhada> cache, string sufixo = "")
         {
             var c = Cena(id);
             if (c == null) return preto;
+            dL = L; dA = A;
             var f = FontePara(c.Fonte);
             var img = Ler(f);
-            if (!desenhadas.TryGetValue(id, out var d)) desenhadas[id] = d = new Desenhada { img = new Imagem(Cfg.Largura, Cfg.Altura) };
+            if (!cache.TryGetValue(id + sufixo, out var d)) cache[id + sufixo] = d = new Desenhada { img = new Imagem(L, A) };
             var extras = Extras(c);
             if (extras.Count == 0 && c.Ret == null)
             {
-                if (d.composta || d.seq != f.Seq || d.fonte != f || d.preencher != c.Preencher || d.img.L != Cfg.Largura)
+                if (d.composta || d.seq != f.Seq || d.fonte != f || d.preencher != c.Preencher || d.img.L != L)
                 {
-                    d.img.Garantir(Cfg.Largura, Cfg.Altura);
-                    Desenho.Ajustar(img, d.img, c.Preencher);
+                    d.img.Garantir(L, A);
+                    // (0.1.45) do mesmo tamanho é só copiar (o processador faz de graça); ampliar/reduzir vai para a placa
+                    bool feitoNaPlaca = (img.L != L || img.A != A) && NaPlaca(() =>
+                    {
+                        placa.Comecar(L, A);
+                        placa.Desenhar(f, img, f.Seq, false, Ret(0, 0, 1, 1), c.Preencher, 256, false);
+                        placa.Terminar(d.img, d);
+                    });
+                    if (!feitoNaPlaca) Desenho.Ajustar(img, d.img, c.Preencher);
                     d.seq = f.Seq; d.fonte = f; d.preencher = c.Preencher; d.composta = false;
                 }
                 return d.img;
@@ -806,10 +908,28 @@ namespace MiguelAngelusCast.Motor
             var fs = new List<(Camada k, Fonte f)>();
             foreach (var k in extras) { var fk = FontePara(k.Fonte); Ler(fk); fs.Add((k, fk)); h.Add(fk); h.Add(fk.Seq); h.Add(fk.Estado); }   // ler já aqui: a câmera NDI só procura a fonte quando é lida
             int chave = h.ToHashCode();
-            if (d.composta && d.chave == chave && d.img.L == Cfg.Largura) return d.img;
-            d.img.Garantir(Cfg.Largura, Cfg.Altura);
+            if (d.composta && d.chave == chave && d.img.L == L) return d.img;
+            d.img.Garantir(L, A);
             // ordem: as camadas de trás (fundo), a principal, as da frente
             bool temAtras = fs.Exists(x => x.k.Atras);
+            // (0.1.45) na placa de vídeo, na mesma ordem e com as mesmas contas (a moldura de celular continua no processador)
+            if (!fs.Exists(x => x.k.Celular) && NaPlaca(() =>
+            {
+                placa.Comecar(L, A);
+                foreach (var (k, fk) in fs) if (k.Atras) CamadaNaPlaca(k, fk);
+                if (c.Ret == null && !temAtras) placa.Desenhar(f, img, f.Seq, false, Ret(0, 0, 1, 1), c.Preencher, 256, false);
+                else
+                {
+                    var bi = img.TemAlfa ? PreMultiplicada(f, img) : img;
+                    placa.Desenhar(f, bi, f.Seq, img.TemAlfa, c.Ret == null ? Ret(0, 0, 1, 1) : Ret(c.Ret[0], c.Ret[1], c.Ret[2], c.Ret[3]), c.Preencher, 256, img.TemAlfa);
+                }
+                foreach (var (k, fk) in fs) if (!k.Atras) CamadaNaPlaca(k, fk);
+                placa.Terminar(d.img, d);
+            }))
+            {
+                d.chave = chave; d.composta = true; d.seq = -1;
+                return d.img;
+            }
             if (c.Ret == null && !temAtras) Desenho.Ajustar(img, d.img, c.Preencher);
             else
             {
@@ -823,7 +943,18 @@ namespace MiguelAngelusCast.Motor
             return d.img;
         }
         // fundo já ampliado para o tamanho da caixa: só é refeito quando o fundo muda (a luz suave anda a 15 q/s)
-        readonly Dictionary<Fonte, (long seq, System.Drawing.Rectangle r, Imagem img)> ampliados = new Dictionary<Fonte, (long, System.Drawing.Rectangle, Imagem)>();
+        // (0.1.44) um por fonte E tamanho: a prévia pequena e o programa usam o mesmo fundo sem refazer um ao outro a cada quadro
+        readonly Dictionary<(Fonte f, int w, int h), (long seq, Imagem img)> ampliados = new Dictionary<(Fonte, int, int), (long, Imagem)>();
+        // (0.1.45) a mesma camada, desenhada na placa (o fundo não precisa ser ampliado antes: a placa amplia na hora)
+        void CamadaNaPlaca(Camada k, Fonte fk)
+        {
+            if (fk.Estado != "ok") return;
+            var ik = Ler(fk);
+            bool alfa = ik.TemAlfa;
+            if (alfa) ik = PreMultiplicada(fk, ik);
+            var feito = placa.Desenhar(fk, ik, fk.Seq, alfa, Ret(k.X, k.Y, k.L, k.A), k.Preencher, (int)Math.Round(k.Opacidade * 2.56), alfa);
+            if (k.Moldura && !feito.IsEmpty) placa.Moldura(feito, Math.Max(dL < 800 ? 1 : 2, dL / 480));
+        }
         void Camada(Imagem destino, Camada k, Fonte fk)
         {
             if (fk.Estado != "ok") return;                             // câmera ainda procurando: não desenha uma caixa preta
@@ -842,11 +973,12 @@ namespace MiguelAngelusCast.Motor
             }
             if (fk is FonteFundo && !ik.TemAlfa && (ik.L != rr.Width || ik.A != rr.Height))
             {
-                if (!ampliados.TryGetValue(fk, out var am) || am.seq != fk.Seq || am.r.Size != rr.Size)
+                var chaveA = (fk, rr.Width, rr.Height);
+                if (!ampliados.TryGetValue(chaveA, out var am) || am.seq != fk.Seq)
                 {
                     var im = am.img ?? new Imagem(); im.Garantir(rr.Width, rr.Height);
                     Desenho.Ajustar(ik, im, true);
-                    ampliados[fk] = am = (fk.Seq, rr, im);
+                    ampliados[chaveA] = am = (fk.Seq, im);
                 }
                 ik = am.img;
             }
@@ -854,13 +986,20 @@ namespace MiguelAngelusCast.Motor
             var antes = k.Celular ? Desenho.Copiar(destino, rr) : null;   // para recortar os cantos redondos da tela
             var feito = Desenho.AjustarEm(ik, destino, rr, preencher, (int)Math.Round(k.Opacidade * 2.56));
             if (k.Celular) Desenho.Celular(destino, rr, antes);
-            else if (k.Moldura && !feito.IsEmpty) Desenho.Moldura(destino, feito, Math.Max(2, Cfg.Largura / 480));
+            else if (k.Moldura && !feito.IsEmpty) Desenho.Moldura(destino, feito, Math.Max(dL < 800 ? 1 : 2, dL / 480));
         }
 
         unsafe void Rodar()
         {
             saida = new Imagem(Cfg.Largura, Cfg.Altura);
             preto = new Imagem(Cfg.Largura, Cfg.Altura); Desenho.Preto(preto);
+            // (0.1.45) a placa de vídeo é aberta e usada só nesta linha (o Direct3D não gosta de ser chamado de várias)
+            if (Environment.GetEnvironmentVariable("CAST_MONTAGEM") is string forcar && forcar != "" ? forcar != "processador" : MontagemDoPerfil(PerfilLocal.Atual) == "placa")
+            {
+                placa = Placa.Abrir();
+                MontagemAgora = placa != null ? "placa: " + placa.Nome : "processador (a placa não abriu)";
+            }
+            else Registro.Info("mesa: cenas montadas no processador (escolhido nos Ajustes)");
             Avisar();
             var relogio = Stopwatch.StartNew();
             double intervalo = 1000.0 / Cfg.Qps, proximo = 0;
@@ -873,7 +1012,7 @@ namespace MiguelAngelusCast.Motor
                 if (agora - proximo > intervalo * 3) { Atrasos++; proximo = agora; }      // atrasou muito: não tenta recuperar
                 proximo += intervalo;
                 var ini = relogio.Elapsed.TotalMilliseconds;
-                quadroAtual = n;
+                quadroAtual = n; if (placa != null) placa.Quadro = n;
                 try
                 {
                     while (comandos.TryDequeue(out var a)) a();
@@ -895,6 +1034,7 @@ namespace MiguelAngelusCast.Motor
                     }
                     else pg = Desenhar(Cfg.Programa);
                     QuadroDeSaida?.Invoke(pg);
+                    if (medir && n == 150) FotoDeTeste(pg, "programa");
 
                     // monitores a cada 2 quadros (15 q/s bastam para a tela)
                     // (0.1.35) janela principal minimizada: não desenha prévia nem miniaturas (no teste do Meet de 15/12 a tela pesava ~24%)
@@ -912,7 +1052,8 @@ namespace MiguelAngelusCast.Motor
                     }
                     else if (n % 2 == 0 && Monitores != IntPtr.Zero)
                     {
-                        var pv = Desenhar(Cfg.Preview);
+                        var pv = Cfg.Preview == Cfg.Programa && relTrans == null ? pg : DesenharPequena(Cfg.Preview, ML, MA);   // (0.1.44)
+                        if (medir && n == 150) FotoDeTeste(pv, "previa");
                         Desenho.Monitor(pv, (byte*)Monitores, ML, MA);
                         Desenho.Monitor(pg, (byte*)Monitores + ML * MA * 4, ML, MA);
                         MonitoresProntos?.Invoke(n);
@@ -926,8 +1067,9 @@ namespace MiguelAngelusCast.Motor
                         {
                             int i = proxMini++ % total;
                             var c = visM[i];
-                            var img = Desenhar(c.Id);
-                            Desenho.Miniatura(img, (byte*)Monitores + ML * MA * 4 * 2 + i * MiniL * MiniA * 4, MiniL, MiniA);
+                            // (0.1.44) a do programa sai da imagem pronta; as outras são montadas já pequenas (o dobro, para a média de 4 pontos)
+                            var img = c.Id == Cfg.Programa ? pg : DesenharPequena(c.Id, MiniL * 2, MiniA * 2);
+                            Desenho.Miniatura(img,(byte*)Monitores + ML * MA * 4 * 2 + i * MiniL * MiniA * 4, MiniL, MiniA);
                         }
                         if (proxMini > 1_000_000) proxMini = 0;
                     }
@@ -941,9 +1083,12 @@ namespace MiguelAngelusCast.Motor
                 if (relQps.ElapsedMilliseconds >= 1000)
                 {
                     QpsReal = contQps * 1000.0 / relQps.ElapsedMilliseconds; MsQuadro = somaMs / Math.Max(1, contQps);
+                    if (medir && ++segMedidos % 5 == 0) Registro.Info($"medição: mesa {QpsReal:0.0} q/s, {MsQuadro:0.0} ms por quadro ({MontagemAgora})");
                     contQps = 0; somaMs = 0; relQps.Restart();
                 }
             }
+            try { placa?.Dispose(); } catch { }
+            placa = null;
         }
 
         public void Dispose()

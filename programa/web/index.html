@@ -1235,6 +1235,16 @@
               <option value="1080">1080p (1920×1080)</option>
               <option value="720">720p (1280×720): mais nítido com taxa baixa</option>
             </select></label>
+          <label class="c2">Montar as cenas em
+            <select id="ajMesaAltura" title="(0.1.44) O tamanho em que o Cast monta a imagem das cenas, quadro a quadro. Em 720p o processador trabalha bem menos (bom para o Modo OBS num computador fraco); a live, as gravações e a saída NDI para o OBS ficam em 720p. Vale ao abrir o Cast de novo, só neste perfil.">
+              <option value="1080">1080p (1920×1080)</option>
+              <option value="720">720p (mais leve para o processador)</option>
+            </select></label>
+          <label class="c2">Montar as cenas na
+            <select id="ajMontagem" title="(0.1.45) Onde o Cast junta câmeras, fundos e camadas de cada quadro. Na placa de vídeo (como o OBS) o processador fica livre; se a placa não abrir, o Cast monta no processador sozinho. Vale ao abrir o Cast de novo, só neste perfil.">
+              <option value="placa">Placa de vídeo (como o OBS)</option>
+              <option value="processador">Processador (como antes)</option>
+            </select></label>
           <label class="c2">Codificador
             <select id="ajCod"><option value="auto">Automático</option></select></label>
           <label class="c2">Câmera USB

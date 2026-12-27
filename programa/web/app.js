@@ -535,6 +535,10 @@ function renderAjSaida(m) {
   if (!$('#ajKbps').value) { $('#ajKbps').insertAdjacentHTML('beforeend', `<option value="${m.kbps}">${m.kbps} kbps</option>`); $('#ajKbps').value = String(m.kbps); }
   $('#ajQualAuto').checked = m.qualidadeAuto !== false;
   $('#ajAltura').value = String(m.altura === 720 ? 720 : 1080);   // (0.1.25)
+  $('#ajMesaAltura').value = String(m.mesaAltura === 720 ? 720 : 1080);   // (0.1.44)
+  $('#ajMontagem').value = m.mesaMontagem === 'processador' ? 'processador' : 'placa';   // (0.1.45)
+  $('#ajMontagem').title = $('#ajMontagem').title.replace(/ Agora: .*$/, '') + (m.montagemAgora ? ' Agora: ' + m.montagemAgora + '.' : '');
+  $('#ajMesaAltura').title = $('#ajMesaAltura').title.replace(/ Agora: .*$/, '') + (m.mesaAgora && m.mesaAgora !== m.mesaAltura ? ` Agora: ${m.mesaAgora}p (muda ao abrir o Cast de novo).` : '');
   // (0.1.40) a qualidade é do perfil deste computador (Casa / Igreja)
   $('#ajWebcamRes').value = m.webcamRes === '1920x1080' ? '1920x1080' : '1280x720';
   if (m.perfilQual) $('#ajQualPerfil').innerHTML = `Qualidade do perfil <b>${m.perfilQual === 'Igreja' ? '⛪ Igreja' : '🏠 Casa'}</b>: o que escolher aqui fica guardado nesse perfil (e vai pela nuvem). Ao trocar o perfil deste computador, a qualidade troca junto. A qualidade automática baixa só durante a live; na próxima vez volta a do perfil.`;
@@ -559,7 +563,7 @@ $('#ajDestinos').addEventListener('change', e => {
   if (e.target.dataset.c !== 'ligado') return;
   enviar({ tipo: 'salvarDestino', id: e.target.closest('.ajdest').dataset.id, ligado: e.target.checked });
 });
-$('#ajKbps').onchange = $('#ajCod').onchange = $('#ajAltura').onchange = () => enviar({ tipo: 'salvarSaida', kbps: +$('#ajKbps').value, codificador: $('#ajCod').value, altura: +$('#ajAltura').value });
+$('#ajKbps').onchange = $('#ajCod').onchange = $('#ajAltura').onchange = $('#ajMesaAltura').onchange = $('#ajMontagem').onchange = () => enviar({ tipo: 'salvarSaida', kbps: +$('#ajKbps').value, codificador: $('#ajCod').value, altura: +$('#ajAltura').value, mesaAltura: +$('#ajMesaAltura').value, mesaMontagem: $('#ajMontagem').value });
 $('#ajQualAuto').onchange = e => enviar({ tipo: 'qualidadeAuto', on: e.target.checked });   // (0.1.23)
 $('#ajWebcamRes').onchange = e => enviar({ tipo: 'webcamResolucao', res: e.target.value });   // (0.1.40)
 // (0.1.37) equipamentos: lidos ao abrir o Cast e por este botão

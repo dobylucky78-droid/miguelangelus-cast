@@ -355,6 +355,7 @@ namespace MiguelAngelusCast
         {
             if (i < 0 || i >= Lista.Count) return;
             var m = Lista[i]; if (Agora != i) AgoraDesde = DateTime.Now; Agora = i; fimVideoTratado = false; acharFeito = false; acharVisto = false; acharAtivo = false; ligarSeguirEm = DateTime.MinValue;
+            cenaRastreio = null; rastreioLigou = false;   // (0.1.44) o momento novo decide de novo
             LimparPreparo();
             var esc = pronta ?? (m.Tipo == "video" ? null : Escolher(m));
             var cam = esc?.Cam; var tipo = esc?.Tipo ?? m.Tipo;
@@ -382,7 +383,7 @@ namespace MiguelAngelusCast
                     "fixo" => TemPos(esc) ? $"{cam.Nome} na {NomePos(esc)}: \"{m.Nome}\" no ar." : $"\"{m.Nome}\" no ar.",
                     _ => $"\"{m.Nome}\" no ar."
                 };
-                if ((tipo == "seguir" || tipo == "achar") && cam != null) aviso = ComecarRastreio(tipo, cam, esc?.Pessoa, m.Nome, moveAgora);
+                if ((tipo == "seguir" || tipo == "achar") && cam != null) { aviso = ComecarRastreio(tipo, cam, esc?.Pessoa, m.Nome, moveAgora); MarcarRastreio(cena ?? mesa.ProgramaAtual); }
                 else if (tipo == "seguir" || tipo == "achar") aviso = "Este momento não tem câmera escolhida (Roteiro nem na cena).";
             }
             if (!string.IsNullOrEmpty(cena) && mesa.Retrato.ContainsKey(cena)) { if (pronta == null && mesa.ProgramaAtual != cena) { mesa.Direto(cena); cenaDoRoteiro = cena; } else if (pronta != null) cenaDoRoteiro = cena; }
@@ -396,18 +397,35 @@ namespace MiguelAngelusCast
 
         // ---------- (0.1.10) rastreio a partir da posição: do momento ou da cena ----------
         bool acharAtivo; string acharRotulo = ""; DateTime ligarSeguirEm = DateTime.MinValue;
+
+        // (0.1.44) a cena em que o achar/seguir foi ligado: o rastreio só trabalha enquanto ELA está no ar (ou entrando, na
+        // transição). Saiu do ar, o achar terminou (câmera centralizada e parada) ou o momento mudou → o rastreio descansa.
+        string cenaRastreio; DateTime rastreioDesde; bool rastreioLigou;
+        public bool PrecisaRastreio
+        {
+            get
+            {
+                if (cenaRastreio == null) return false;
+                if ((DateTime.Now - rastreioDesde).TotalSeconds < 4) return true;   // a cena ainda pode estar entrando (mesa na fila)
+                if (acharAtivo && acharFeito) return false;                          // achou e parou: não há mais o que seguir
+                return mesa.ProgramaAtual == cenaRastreio || mesa.ParaAtual == cenaRastreio;
+            }
+        }
+        void MarcarRastreio(string cena) { cenaRastreio = rastreioLigou ? cena : null; rastreioDesde = DateTime.Now; }
         // liga o achar/seguir nesta câmera e devolve o aviso; moveu = a câmera acabou de ser mandada para a posição
         // (aí o seguir só liga depois de 2 s, para não brigar com o caminho até lá)
         string ComecarRastreio(string tipo, CameraCfg cam, string pessoa, string rotulo, bool moveu)
         {
             acharAtivo = false; acharFeito = false; acharVisto = false; acharNome = null; acharRotulo = rotulo; ligarSeguirEm = DateTime.MinValue;
+            rastreioLigou = false;
             var err = prepararRastreio(cam);
             if (err != null) return "Não deu para seguir: " + err;
             var r = rastreio();
+            rastreioLigou = true;
             var (nome, erroPessoa) = PorPessoa(r, pessoa);
             if (erroPessoa != null)
             {
-                if (tipo == "achar") { r.MudarSeguir(false); return "Achar: " + erroPessoa + "."; }
+                if (tipo == "achar") { rastreioLigou = false; r.MudarSeguir(false); return "Achar: " + erroPessoa + "."; }
                 r.MudarSeguir(true); return "Seguir: " + erroPessoa + ".";
             }
             if (tipo == "achar")
@@ -465,7 +483,7 @@ namespace MiguelAngelusCast
         void PararRastreioSeFor(CameraCfg cam)
         {
             var r = rastreio();
-            if (r != null && r.Real && r.FonteConectada == cam.Fonte && r.Cfg.Ip == cam.Ip) { r.MudarSeguir(false); r.SoltarAlvo(); acharAtivo = false; ligarSeguirEm = DateTime.MinValue; }
+            if (r != null && r.Real && r.FonteConectada == cam.Fonte && r.Cfg.Ip == cam.Ip) { r.MudarSeguir(false); r.SoltarAlvo(); acharAtivo = false; ligarSeguirEm = DateTime.MinValue; cenaRastreio = null; }
         }
         void CenaNoAr(string id)
         {
@@ -477,7 +495,7 @@ namespace MiguelAngelusCast
             PararRastreioSeFor(cam);
             if (mover) _ = ViscaRede.IrPara(cam, cc.Ptz);
             string aviso = $"Cena \"{cc.Nome}\" no ar" + (mover ? $": {cam.Nome} indo para a posição salva na cena." : temPos ? $": {cam.Nome} na posição salva na cena." : ".");
-            if (cc.Rastreio is "achar" or "seguir") aviso = $"Cena \"{cc.Nome}\": " + ComecarRastreio(cc.Rastreio, cam, cc.Pessoa, cc.Nome, mover);
+            if (cc.Rastreio is "achar" or "seguir") { aviso = $"Cena \"{cc.Nome}\": " + ComecarRastreio(cc.Rastreio, cam, cc.Pessoa, cc.Nome, mover); MarcarRastreio(id); }
             Registro.Info($"cena no ar (à mão): {cc.Nome}" + (mover ? " — câmera para a posição salva" : "") + (cc.Rastreio != "" ? " — " + cc.Rastreio : ""));
             Aviso = aviso; Avisar();
         }

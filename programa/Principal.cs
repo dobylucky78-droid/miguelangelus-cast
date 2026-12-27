@@ -146,7 +146,7 @@ namespace MiguelAngelusCast
                 relogio.Start();
                 roteiro = new Roteiro(mesa, PrepararRastreio, () => rastreio);
                 roteiro.Mudou += () => { if (rotPendente) return; rotPendente = true; Na(() => { rotPendente = false; EnviarRoteiro(null); }); };
-                relogioRastreio.Tick += (s, e) => { EnviarRastreio(false); try { roteiro.Tick(); EsperaAutomatica(); GravacaoAutomatica(); GravacaoDoMomento(); } catch (Exception ex) { Registro.Erro("roteiro", ex); } };
+                relogioRastreio.Tick += (s, e) => { EnviarRastreio(false); try { roteiro.Tick(); VigiarRastreio(); EsperaAutomatica(); GravacaoAutomatica(); GravacaoDoMomento(); } catch (Exception ex) { Registro.Erro("roteiro", ex); } };
                 relogioRastreio.Start();
                 // (0.1.5) botões (Stream Deck / Stream Dock): porta só deste computador
                 Controle.NaTelaFn = f => { var tcs = new System.Threading.Tasks.TaskCompletionSource<object>(); Na(() => { try { tcs.TrySetResult(f()); } catch (Exception ex) { Registro.Erro("botão", ex); tcs.TrySetResult("!erro"); } }); return tcs.Task; };
@@ -513,7 +513,7 @@ namespace MiguelAngelusCast
                     }
                 case "parar":
                     if (rastreio == null) { r = "!a câmera que segue não está aberta"; break; }
-                    rastreio.PararCamera(); EnviarRastreio(false); r = "Câmera que segue: PARADA"; break;
+                    rastreio.PararCamera(); rtManual = false; treinoSeguindo = false; EnviarRastreio(false); r = "Câmera que segue: PARADA"; break;
                 case "ptz" when P("cena") != null:   // (0.1.10) a câmera vai para a posição salva na cena (a cena não muda)
                     {
                         var c = mesa.AcharCena(P("cena"));
@@ -671,6 +671,7 @@ namespace MiguelAngelusCast
                 if (rastreio != null) { rastreio.SoltarAlvo(); if (rastreio.Real) rastreio.LigarReal(false); }
                 texto = "A câmera parou de seguir.";
             }
+            treinoSeguindo = texto.StartsWith("🎯");   // (0.1.44) o rastreio fica acordado enquanto o 🎯 do treinamento estiver ligado
             Enviar(new { tipo = "treinoSeguir", ligado = texto.StartsWith("🎯"), texto });
             return texto.StartsWith("🎯") || !ligar ? texto : "!" + texto;
         }
@@ -734,6 +735,8 @@ namespace MiguelAngelusCast
         void EnviarSaidaCfg() => Enviar(new
         {
             perfilQual = PerfilLocal.Atual, webcamRes = FonteWebcam.Resolucao,   // (0.1.40)
+            mesaAltura = mesa.AlturaMesaDoPerfil(PerfilLocal.Atual), mesaAgora = mesa.Cfg.Altura,   // (0.1.44)
+            mesaMontagem = mesa.MontagemDoPerfil(PerfilLocal.Atual), montagemAgora = mesa.MontagemAgora,   // (0.1.45) placa de vídeo
             ndiComMesa = saida.Cfg.NdiComMesa, ndiSaida = saida.Cfg.NdiSaida, ndiSaidaEstado = ndiSaida?.Estado ?? "", ndiSaidaNome = Environment.MachineName + " (" + NdiSaida.Nome + ")",   // (0.1.37)
             tipo = "saidaCfg", kbps = saida.Cfg.Kbps, codificador = saida.Cfg.Codificador, detectado = saida.Cfg.CodificadorDetectado, qualidadeAuto = saida.Cfg.QualidadeAuto, altura = saida.Cfg.AlturaSaida,
             pasta = saida.Cfg.PastaGravacao, temFfmpeg = File.Exists(Transmissor.Ffmpeg),
@@ -1251,6 +1254,25 @@ namespace MiguelAngelusCast
         }
 
         // ---------- rastreio ----------
+        // (0.1.44) o rastreio descansa quando ninguém precisa dele: nenhuma cena/momento de achar/seguir no ar, a aba
+        // "Câmera que segue" fechada, o 🎯 do treinamento desligado e o "mover de verdade" não ligado à mão. Espera 1,5 s
+        // (troca de cena com transição) antes de descansar.
+        bool treinoSeguindo, rtManual; DateTime rtSemUsoDesde = DateTime.MinValue;
+        void VigiarRastreio()
+        {
+            var r = rastreio; if (r == null) return;
+            bool tela = rtVisivel || rtManual;
+            if (tela || treinoSeguindo || (roteiro?.PrecisaRastreio ?? false))
+            {
+                rtSemUsoDesde = DateTime.MinValue;
+                if (r.Dormindo && tela) r.Acordar();     // a aba aberta: volta a ver a câmera (reconecta sozinho na última)
+                return;
+            }
+            if (r.Dormindo) return;
+            if (rtSemUsoDesde == DateTime.MinValue) { rtSemUsoDesde = DateTime.Now; return; }
+            if ((DateTime.Now - rtSemUsoDesde).TotalSeconds >= 1.5) { r.Dormir(); rtSemUsoDesde = DateTime.MinValue; EnviarRastreio(false); }
+        }
+
         Rastreador AbrirRastreio()
         {
             if (rastreio == null)
@@ -1967,10 +1989,11 @@ namespace MiguelAngelusCast
                     {
                         if (rastreio == null) break;
                         var err = rastreio.LigarReal(Sim("sim"));
+                        rtManual = Sim("sim") && err == null;   // (0.1.44) ligado à mão na aba: não descansa ao trocar de aba
                         if (err != null) MessageBox.Show(this, err, "Rastreio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         EnviarRastreio(false); break;
                     }
-                case "rtParar": rastreio?.PararCamera(); EnviarRastreio(false); break;
+                case "rtParar": rastreio?.PararCamera(); rtManual = false; EnviarRastreio(false); break;
                 case "rtTeste":
                     {
                         var err = rastreio?.TesteResposta();
@@ -2102,6 +2125,18 @@ namespace MiguelAngelusCast
                         if (alt != saida.Cfg.AlturaSaida) { var e3 = saida.TrocarAltura(alt, "escolhida no Ajustes"); if (e3 != null) Enviar(new { tipo = "aviso", texto = e3 }); }
                         saida.Salvar();
                         mesa.GuardarQualidade(PerfilLocal.Atual, saida.Cfg.Kbps, saida.Cfg.AlturaSaida, saida.Cfg.Codificador);   // (0.1.40) vai para o perfil
+                        int am = Num("mesaAltura", 0);   // (0.1.44) tamanho em que as cenas são montadas: vale ao abrir o Cast de novo
+                        if ((am == 720 || am == 1080) && am != mesa.AlturaMesaDoPerfil(PerfilLocal.Atual))
+                        {
+                            mesa.DefinirAlturaMesa(PerfilLocal.Atual, am);
+                            Enviar(new { tipo = "aviso", texto = am == mesa.Cfg.Altura ? $"As cenas continuam montadas em {am}p." : $"As cenas passam a ser montadas em {am}p quando o Cast for aberto de novo (perfil {PerfilLocal.Atual})." });
+                        }
+                        string mm = Txt("mesaMontagem");   // (0.1.45) montar na placa de vídeo ou no processador: vale ao abrir o Cast de novo
+                        if ((mm == "placa" || mm == "processador") && mm != mesa.MontagemDoPerfil(PerfilLocal.Atual))
+                        {
+                            mesa.DefinirMontagem(PerfilLocal.Atual, mm);
+                            Enviar(new { tipo = "aviso", texto = mm == "placa" ? "As cenas passam a ser montadas na placa de vídeo quando o Cast for aberto de novo." : "As cenas passam a ser montadas no processador quando o Cast for aberto de novo." });
+                        }
                         EnviarSaidaCfg();
                         if (trocouCod && (saida.AoVivo || saida.Gravando)) Enviar(new { tipo = "aviso", texto = "O codificador novo vale na próxima vez que a transmissão começar." });
                     }
