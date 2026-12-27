@@ -793,7 +793,12 @@ namespace MiguelAngelusCast
                 return $"o som está chegando baixo da mesa (o nivelador está no máximo, +{som.Nivel2.MaxSubirDb:0} dB): suba o volume da saída (Aux) que vai para este computador";
             // (0.1.21) a entrada chegando no máximo: a Aux está estourando na mesa (luz vermelha) e o som já vem cortado
             if (som.Estourando)
-                return "o som da mesa está chegando estourado (no máximo): baixe a saída (Aux) que vai para este computador até a luz vermelha da mesa não acender";
+            {
+                // (0.1.47) 27/12: o aviso não dizia qual Aux nem quanto baixar
+                int ax = som.Cfg.AuxLive > 0 ? som.Cfg.AuxLive : AuxSugerida();
+                string qual = ax > 0 ? $"a Aux {ax}" : "a saída (Aux) que vai para este computador";
+                return $"o som da mesa está chegando estourado (no máximo): baixe {qual} uns 6 dB na mesa (o fader dessa Aux) e confira se a luz vermelha dela apagou; se continuar, baixe mais 3 dB";
+            }
             if (som.Cfg.Nivelar && som.Nivel2.GanhoAlto)
                 return $"o nivelador está subindo muito o som (+{som.Nivel2.GanhoDb:0} dB), o que realça eco e chiado: suba um pouco a saída (Aux) na mesa ou deixe o Ganho em 0 dB";
             return null;
@@ -1007,16 +1012,45 @@ namespace MiguelAngelusCast
         // (0.1.15) etapa 2: depois da Missa (live e gravação desligadas), a versão em pé dos momentos gravados à parte.
         // Se a live ou a gravação começar, para na hora e continua depois.
         DateTime proxEmPe;
+        bool parouEmPe, parouCortes, parouNuvemHom;
+        DateTime foraDoArDesde = DateTime.MinValue, arDesde = DateTime.Now;
+        bool avisouRemoto;
         void VersaoEmPe()
         {
+            // (0.1.47) celebração que ficou "em andamento" depois da Missa: 30 min fora do ar e 1 h sem momento novo (uma Missa
+            // só no telão, sem live, troca de momento bem antes disso), encerra sozinha
+            if (NoAr) foraDoArDesde = DateTime.MinValue; else if (foraDoArDesde == DateTime.MinValue) foraDoArDesde = DateTime.Now;
+            if (!NoAr && roteiro.Agora >= 0 && (DateTime.Now - foraDoArDesde).TotalMinutes >= 30 && (DateTime.Now - roteiro.AgoraDesde).TotalMinutes >= 60)
+            { roteiro.Encerrar("sozinha: fora do ar e 1 h sem momento novo"); EnviarMiguel(); }
             if (NoAr)   // (0.1.37) inclui a saída NDI com o OBS recebendo
             {
-                if (Vertical.Rodando) { Vertical.Parar(); Registro.Info("versão em pé: interrompida (live ou gravação ligada)"); }
-                if (Cortes.Rodando) { Cortes.Parar(); Registro.Info("transcrição/corte: interrompido (live ou gravação ligada)"); }
+                // (0.1.47) 27/12: o aviso se repetia a cada volta (0,2 s) enquanto a tarefa demorava a parar: pede e registra uma vez só
+                if (Vertical.Rodando && !parouEmPe) { parouEmPe = true; Vertical.Parar(); Registro.Info("versão em pé: interrompida (live ou gravação ligada)"); }
+                if (Cortes.Rodando && !parouCortes) { parouCortes = true; Cortes.Parar(); Registro.Info("transcrição/corte: interrompido (live ou gravação ligada)"); }
                 // (0.1.16) a internet é da transmissão: o envio para a nuvem para e continua depois
-                if (Nuvem.Homilias.Rodando) { Nuvem.Homilias.Parar(); Registro.Info("nuvem das homilias: pausada (live ou gravação ligada)"); }
+                if (Nuvem.Homilias.Rodando && !parouNuvemHom) { parouNuvemHom = true; Nuvem.Homilias.Parar(); Registro.Info("nuvem das homilias: pausada (live ou gravação ligada)"); }
+                // (0.1.47) 27/12: o Chrome Remote Desktop aberto durante a live disputa a internet e a placa com a transmissão.
+                // Olha 1 min depois de entrar no ar (dá tempo de quem ligou à distância sair) e avisa uma vez.
+                if (saida.AoVivo && !avisouRemoto && (DateTime.Now - arDesde).TotalSeconds >= 60)
+                {
+                    avisouRemoto = true;
+                    try
+                    {
+                        // o serviço (remoting_host) fica sempre ligado; o remoting_desktop só existe com alguém conectado
+                        var rem = System.Diagnostics.Process.GetProcessesByName("remoting_desktop");
+                        bool ativo = rem.Length > 0;
+                        foreach (var p in rem) p.Dispose();
+                        if (ativo)
+                        {
+                            Registro.Info("aviso: Área de Trabalho Remota do Chrome em uso durante a live");
+                            Aviso("A Área de Trabalho Remota do Chrome está sendo usada durante a live: ela gasta internet e placa de vídeo. Se não precisar mais, desconecte por lá.");
+                        }
+                    }
+                    catch { }
+                }
                 return;
             }
+            parouEmPe = parouCortes = parouNuvemHom = avisouRemoto = false; arDesde = DateTime.Now;
             if (Vertical.Rodando || Cortes.Rodando || Nuvem.Homilias.Rodando || DateTime.Now < proxEmPe) return;
             proxEmPe = DateTime.Now.AddSeconds(15);
             // (0.1.42) etapa 1: momento que terminou com o som baixo é nivelado antes de tudo (versão em pé, cortes, nuvem)
@@ -1447,6 +1481,7 @@ namespace MiguelAngelusCast
                         if (dlg.ShowDialog(this) == DialogResult.OK) try { EnviarRoteiro(roteiro.Importar(dlg.FileName)); } catch (Exception ex) { EnviarRoteiro("Não importou: " + ex.Message); }
                     break;
                 case "rotIniciar": roteiro.Iniciar(); break;
+                case "rotEncerrar": roteiro.Encerrar(); EnviarMiguel(); break;   // (0.1.47)
                 case "rotProximo": roteiro.Proximo(); break;
                 case "rotAnterior": roteiro.Anterior(); break;
                 case "rotIr": roteiro.Ir(Num("i", -1)); break;
@@ -1483,7 +1518,8 @@ namespace MiguelAngelusCast
                         var antes = Miguel.Escolhida(c, Miguel.Preparadas(c, DateTime.Now));
                         var chaveAntes = antes == null ? "" : Miguel.Chave(antes);
                         if (ocupado && chaveAntes != "" && (escolher ? chave != chaveAntes : chave == chaveAntes && !Sim("sim")))
-                        { Aviso("Há uma celebração em andamento: troque a que vai ao ar depois de encerrar."); EnviarMiguel(); break; }
+                        { Aviso(saida.AoVivo ? "Há uma celebração no ar: troque a que vai ao ar depois de encerrar a transmissão."
+                                             : "O roteiro ainda está num momento da celebração anterior. Aperte \"⏹ Encerrar a celebração\" (aba Roteiro) e escolha de novo."); EnviarMiguel(); break; }
                         // limpa as que já passaram
                         var limite = DateTime.Now.AddDays(-1).ToString("yyyy-MM-ddTHH:mm", System.Globalization.CultureInfo.InvariantCulture);
                         c.MiguelPreparadas = (c.MiguelPreparadas ?? new()).Where(k => string.CompareOrdinal(k, limite) > 0).Distinct().ToList();

@@ -81,8 +81,10 @@
     <div class="espaco"></div>
     <button id="btnJanelaSaida" class="peq" title="Abre o que está no ar numa janela sem os controles do Cast, para apresentar no Google Meet (Apresentar › Uma janela) ou mandar para outro monitor. Duplo clique ou F11: tela cheia; Esc sai.">🖥 Saída</button>
     <button id="btnGravarTopo" class="peq gravtopo" title="Grava o programa num arquivo deste computador; gravando, para a gravação">● Gravar</button>
-    <button id="btnArTopo" class="peq artopo" data-espelho="btnAr">Iniciar transmissão</button>
+    <!-- (0.1.47) "Entrar ao vivo" antes e com o lugar guardado (escondido não encolhe a linha): ao aparecer, o
+         "Encerrar transmissão" não cai no lugar onde a pessoa ia clicar (27/12, 08:21) -->
     <button id="ytVivoTopo" class="peq vivotopo" data-espelho="ytVivoBtn" hidden>Entrar ao vivo no YouTube</button>
+    <button id="btnArTopo" class="peq artopo" data-espelho="btnAr">Iniciar transmissão</button>
     <button id="foneTopo" class="peq fonetopo" data-espelho="btnFone" data-so-botao>🎧 Ouvir</button>
     <span class="pill" id="pillGrav" hidden><span class="dot" style="background:var(--vivo)"></span><span>Gravando</span></span>
     <span class="pill" id="pillSaida"><span class="dot" style="background:var(--su)"></span><span>Fora do ar</span></span>
@@ -489,6 +491,8 @@
             <details id="roMapaBox" hidden><summary class="dica" style="cursor:pointer">Como os itens do MiguelAngelus caem nos momentos</summary><div id="roMapa" class="ro-mapa"></div></details>
           </div>
           <button id="roIniciar" class="vivo" style="padding:14px">Iniciar celebração com este perfil</button>
+          <!-- (0.1.47) volta o roteiro ao começo sem momento no ar (para escolher a próxima celebração no Início) -->
+          <button id="roEncerrar" style="padding:10px;margin-top:6px" title="Tira o roteiro do momento em que está (a cena no ar não muda). Depois de encerrar dá para escolher outra celebração no Início. Encerra sozinho quando o Cast está fora do ar há 30 min e o roteiro está há 1 h sem momento novo.">⏹ Encerrar a celebração</button>
         </div>
       </div>
     </section>
@@ -1245,6 +1249,8 @@
               <option value="placa">Placa de vídeo (como o OBS)</option>
               <option value="processador">Processador (como antes)</option>
             </select></label>
+          <!-- (0.1.47) 27/12: saída em 1080p com as cenas montadas em 720p sai em 720p (o Cast só reduz); avisa em letra visível -->
+          <p class="dica c2" id="ajMesaAviso" hidden style="color:var(--aviso,#c80)"></p>
           <label class="c2">Codificador
             <select id="ajCod"><option value="auto">Automático</option></select></label>
           <label class="c2" title="Escreve no rodapé da imagem a versão, a resolução, a taxa, o codificador e a hora — para comparar trechos de uma live de teste depois. Desligue nas missas normais. No ar, ligar/desligar reinicia o codificador (~3 s).">

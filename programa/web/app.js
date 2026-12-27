@@ -539,6 +539,14 @@ function renderAjSaida(m) {
   $('#ajMontagem').value = m.mesaMontagem === 'processador' ? 'processador' : 'placa';   // (0.1.45)
   $('#ajMontagem').title = $('#ajMontagem').title.replace(/ Agora: .*$/, '') + (m.montagemAgora ? ' Agora: ' + m.montagemAgora + '.' : '');
   $('#ajMesaAltura').title = $('#ajMesaAltura').title.replace(/ Agora: .*$/, '') + (m.mesaAgora && m.mesaAgora !== m.mesaAltura ? ` Agora: ${m.mesaAgora}p (muda ao abrir o Cast de novo).` : '');
+  // (0.1.47) aviso visível: a escolha das cenas só vale ao reabrir, e a saída nunca é maior que as cenas montadas agora
+  {
+    const av = [], agora = m.mesaAgora || m.mesaAltura, saida = m.altura === 720 ? 720 : 1080;
+    if (m.mesaAgora && m.mesaAgora !== m.mesaAltura) av.push(`As cenas estão sendo montadas em ${m.mesaAgora}p agora; ${m.mesaAltura}p passa a valer quando o Cast for fechado e aberto de novo (fora do ar).`);
+    if (agora && saida > agora) av.push(`A saída está em ${saida}p, mas as cenas estão em ${agora}p: a live e a gravação saem em ${agora}p (o Cast só diminui a imagem, não aumenta).`);
+    $('#ajMesaAviso').textContent = av.join(' ');
+    $('#ajMesaAviso').hidden = !av.length;
+  }
   // (0.1.40) a qualidade é do perfil deste computador (Casa / Igreja)
   $('#ajWebcamRes').value = m.webcamRes === '1920x1080' ? '1920x1080' : '1280x720';
   if (m.perfilQual) $('#ajQualPerfil').innerHTML = `Qualidade do perfil <b>${m.perfilQual === 'Igreja' ? '⛪ Igreja' : '🏠 Casa'}</b>: o que escolher aqui fica guardado nesse perfil (e vai pela nuvem). Ao trocar o perfil deste computador, a qualidade troca junto. A qualidade automática baixa só durante a live; na próxima vez volta a do perfil.`;
@@ -1181,6 +1189,7 @@ $('#roRenomear').onclick = () => { const p = RO.perfis.find(x => x.id === RO.per
 $('#roApagar').onclick = () => { const p = RO.perfis.find(x => x.id === RO.perfil); if (p && confirm(`Apagar o perfil "${p.nome}"?`)) enviar({ tipo: 'rotApagar' }); };
 $('#roExportar').onclick = () => enviar({ tipo: 'rotExportar' });
 $('#roImportar').onclick = () => enviar({ tipo: 'rotImportar' });
+$('#roEncerrar').onclick = () => { if (confirm('Encerrar a celebração no roteiro? (a transmissão e a cena no ar não mudam)')) enviar({ tipo: 'rotEncerrar' }); };   // (0.1.47)
 $('#roIniciar').onclick = () => { enviar({ tipo: 'rotIniciar' }); document.querySelector('nav [data-tela="mesa"]').click(); };
 
 // ao vivo

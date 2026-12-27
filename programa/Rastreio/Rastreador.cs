@@ -183,7 +183,14 @@ namespace MiguelAngelusCast.Rastreio
                 else if (!visca.Conectar(Cfg.Ip, Cfg.Porta)) return "Não conectou na câmera (veja a telemetria). Confira IP e porta, e se outro programa não está ocupando a conexão.";
                 real = true; tel.Evento("Câmera de verdade: LIGADO"); Registro.Info("rastreio: câmera de verdade ligada");
             }
-            else { real = false; visca.Parar(); visca.Desconectar(); tel.Evento("Câmera de verdade: desligado"); Registro.Info("rastreio: câmera de verdade desligada"); }
+            else
+            {
+                // (0.1.47) 27/12: ao trocar de cena, a câmera ia para a posição salva e, 1,6 s depois, o rastreio desligava
+                // mandando "parar" — a ida era cancelada no meio e o zoom ficava fechado. Só manda parar se ELE estava mexendo.
+                bool eraEle = movendo;
+                real = false; if (eraEle) visca.Parar(); visca.Desconectar(eraEle);
+                tel.Evento("Câmera de verdade: desligado"); Registro.Info("rastreio: câmera de verdade desligada" + (eraEle ? " (parou o movimento)" : ""));
+            }
             return null;
         }
 

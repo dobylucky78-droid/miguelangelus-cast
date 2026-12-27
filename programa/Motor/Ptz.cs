@@ -360,6 +360,7 @@ namespace MiguelAngelusCast.Motor
                 }
             }
             catch (OperationCanceledException) { }
+            catch (MexeramNoZoom) { Registro.Info($"movimento programado: {cam.Nome} parou — a câmera foi mexida por fora do Cast (joystick do MiguelAngelus, controle, OBS…)"); }
             catch (Exception e) { Registro.Erro("movimento programado", e); }
             finally { lock (porCam) if (porCam.TryGetValue(cam.Id, out var x) && x == r) porCam.Remove(cam.Id); }
         }
@@ -379,14 +380,31 @@ namespace MiguelAngelusCast.Motor
             }
         }
 
+        // (0.1.47) pedido de 27/12/2026: com a cena da entrada (movimento com zoom) no ar, o zoom dado por fora do Cast
+        // (controle remoto da câmera, painel do OBS, página da câmera) não "pegava": o Cast mandava o zoom do caminho de novo
+        // a cada passo. Agora ele confere o zoom lido da câmera; se saiu do caminho por ~½ s, o movimento para e a pessoa manda.
+        // Na SJO quem mexe é o joystick do MiguelAngelus, em outro computador, mandando VISCA direto para a câmera: no 1º sinal
+        // de zoom fora do caminho o Cast já deixa de mandar o dele (para não "puxar de volta" enquanto confere). Pan/tilt
+        // mexidos por fora (a câmera voltando no caminho, ou parada longe do fim) também param o movimento.
+        sealed class MexeramNoZoom : Exception { }
+
         static async Task Andar(CameraCfg cam, PtzCena de, PtzCena para, int nivel, System.Threading.CancellationToken ct)
         {
             int adp = Math.Abs(Dp(de, para)), adt = Math.Abs(Dt(de, para));
             bool zoom = de.Zoom >= 0 && para.Zoom >= 0 && de.Zoom != para.Zoom;
             int zUlt = -1;
+            int faixaZ = Math.Abs(para.Zoom - de.Zoom), tolZ = Math.Max(0x180, faixaZ / 8), foraZ = 0;
+            int zMin = Math.Min(de.Zoom, para.Zoom) - tolZ, zMax = Math.Max(de.Zoom, para.Zoom) + tolZ;
+            void ConferirZoom(PtzCena p)
+            {
+                if (!zoom || p == null || p.Zoom < 0) return;
+                bool longe = p.Zoom < zMin || p.Zoom > zMax || (zUlt >= 0 && Math.Abs(p.Zoom - zUlt) > faixaZ / 10 + tolZ);
+                foraZ = longe ? foraZ + 1 : 0;
+                if (foraZ >= 2) throw new MexeramNoZoom();
+            }
             async Task Z(double f)
             {
-                if (!zoom) return;
+                if (!zoom || foraZ > 0) return;   // conferindo se alguém mexeu: não puxa o zoom de volta
                 int z = (int)Math.Round(de.Zoom + (para.Zoom - de.Zoom) * Math.Clamp(f, 0, 1));
                 if (z == zUlt) return; zUlt = z;
                 ct.ThrowIfCancellationRequested();
@@ -400,31 +418,44 @@ namespace MiguelAngelusCast.Motor
                 else { vt = Math.Min(v, 0x14); vp = Math.Max(1, (int)Math.Round(vt * (double)adp / adt)); }
                 ct.ThrowIfCancellationRequested();
                 await ViscaRede.PanTilt(cam, para, vp, vt).ConfigureAwait(false);
-                int tol = Math.Max(3, Math.Max(adp, adt) / 100); PtzCena ant = null; int parado = 0;
+                int tol = Math.Max(3, Math.Max(adp, adt) / 100); PtzCena ant = null; int parado = 0, voltando = 0; double fMax = 0;
                 while ((DateTime.Now - t0).TotalMinutes < 10)
                 {
                     await Task.Delay(220, ct).ConfigureAwait(false);
-                    var (p, _) = await ViscaRede.LerPosicao(cam, false).ConfigureAwait(false);
+                    var (p, _) = await ViscaRede.LerPosicao(cam, zoom).ConfigureAwait(false);
                     ct.ThrowIfCancellationRequested();
                     if (p == null) continue;
+                    ConferirZoom(p);
                     double f = adp >= adt ? 1 - Math.Abs(Dp(p, para)) / (double)adp : 1 - Math.Abs(Dt(p, para)) / (double)adt;
+                    // (0.1.47) andou para trás no caminho (joystick puxando para o outro lado): alguém mexeu
+                    if (f < fMax - 0.08) { if (++voltando >= 2) throw new MexeramNoZoom(); } else voltando = 0;
+                    if (f > fMax) fMax = f;
                     await Z(f).ConfigureAwait(false);
                     if (Perto(p, para, tol)) break;
-                    // parou antes de chegar (bateu no limite, ou alguém mexeu): termina este trecho
-                    if (ant != null && Perto(p, ant, 0)) { if (++parado >= 10 && (DateTime.Now - t0).TotalSeconds > 3) break; } else parado = 0;
+                    // parou antes de chegar (bateu no limite, ou alguém mexeu): longe do fim, para o movimento todo (no
+                    // vai e volta, o trecho seguinte mandaria a câmera de novo e brigaria com quem mexeu)
+                    if (ant != null && Perto(p, ant, 0)) { if (++parado >= 10 && (DateTime.Now - t0).TotalSeconds > 3) { if (f < 0.9) throw new MexeramNoZoom(); break; } } else parado = 0;
                     ant = p;
                 }
                 await Z(1).ConfigureAwait(false);
             }
             else if (zoom)
             {
-                double dur = segZoom[nivel];
+                double dur = segZoom[nivel]; var lido = DateTime.MinValue;
                 while (true)
                 {
                     double f = (DateTime.Now - t0).TotalSeconds / dur;
                     await Z(f).ConfigureAwait(false);
                     if (f >= 1) break;
                     await Task.Delay(150, ct).ConfigureAwait(false);
+                    // (0.1.47) a cada ~¼ s confere se o zoom foi mexido por fora
+                    if ((DateTime.Now - lido).TotalMilliseconds >= 250)
+                    {
+                        lido = DateTime.Now;
+                        var (p, _) = await ViscaRede.LerPosicao(cam, true).ConfigureAwait(false);
+                        ct.ThrowIfCancellationRequested();
+                        ConferirZoom(p);
+                    }
                 }
             }
         }

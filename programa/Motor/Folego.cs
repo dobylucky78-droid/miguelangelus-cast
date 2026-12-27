@@ -60,7 +60,9 @@ namespace MiguelAngelusCast.Motor
             Medir();
             int qps = Math.Max(1, mesa.Cfg.Qps);
             bool mesaLenta = mesa.QpsReal > 0 && mesa.QpsReal < qps * 0.85;
-            bool codLento = saida.Codificando && saida.VelocidadeCod > 0 && saida.VelocidadeCod < 0.9;
+            // (0.1.47) 27/12: o alívio ligava ~4 s depois de cada troca de qualidade, porque a velocidade do FFmpeg começa
+            // abaixo de 1× na partida. Nos primeiros 15 s do codificador a velocidade não conta.
+            bool codLento = saida.Codificando && saida.SegundosCod >= 15 && saida.VelocidadeCod > 0 && saida.VelocidadeCod < 0.9;
             bool cpuAlta = !double.IsNaN(CpuTotal) && CpuTotal >= 90;
             bool aperto = cpuAlta || mesaLenta || codLento;
             bool folga = !aperto && (double.IsNaN(CpuTotal) || CpuTotal < 75);

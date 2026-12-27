@@ -157,6 +157,16 @@ namespace MiguelAngelusCast
         }
 
         // ---------- ao vivo ----------
+        // (0.1.47) 27/12/2026, 08:19: o roteiro das 7h ficou parado num momento e o Início não deixava trocar para a missa
+        // das 8h30 ("celebração em andamento"). Encerrar volta ao começo sem momento no ar (a cena no ar não muda).
+        public void Encerrar(string motivo = "à mão")
+        {
+            if (Agora < 0) return;
+            Agora = -1; LimparPreparo(); ultimoAlvo = -1; camAgora = null;
+            Aviso = "Celebração encerrada: dá para escolher a próxima no Início.";
+            Registro.Info($"roteiro: celebração \"{Perfil.Nome}\" encerrada ({motivo})");
+            Avisar();
+        }
         public void Iniciar() { Agora = -1; LimparPreparo(); ultimoAlvo = -1; camAgora = null; Aviso = "Celebração iniciada: aperte \"Próximo momento\" para o primeiro."; Registro.Info("roteiro: iniciar \"" + Perfil.Nome + "\""); PreposicionarProximo(); Avisar(); }
         public void Proximo() { if (Agora < Lista.Count - 1) Ir(Agora + 1); }
         public void Anterior() { if (Agora > 0) Ir(Agora - 1); }

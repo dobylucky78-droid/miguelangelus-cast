@@ -100,12 +100,14 @@ namespace MiguelAngelusCast.Rastreio
         public void PerguntarZoom() { perguntando = "zoom"; Enviar(0x81, 0x09, 0x04, 0x47, 0xFF); }
         public void PerguntarPosicao() { perguntando = "posicao"; Enviar(0x81, 0x09, 0x06, 0x12, 0xFF); }
 
-        public void Desconectar()
+        // (0.1.47) parar=false: só fecha a conexão. O "parar" (pan/tilt stop) no meio de uma ida para a posição salva da cena
+        // cancelava a ida — o zoom não abria (27/12, Leitor→Povo e Padre→Músicos)
+        public void Desconectar(bool parar = true)
         {
             var cu = usb; usb = null;
-            if (cu != null) { try { _ = Motor.Uvc.Da(cu.Dispositivo)?.Visca(cu, new byte[] { 0x81, 0x01, 0x06, 0x01, 1, 1, 3, 3, 0xFF }); } catch { } }
+            if (cu != null && parar) { try { _ = Motor.Uvc.Da(cu.Dispositivo)?.Visca(cu, new byte[] { 0x81, 0x01, 0x06, 0x01, 1, 1, 3, 3, 0xFF }); } catch { } }
             var c = cli; cli = null;
-            if (c != null) { try { fluxo?.Write(new byte[] { 0x81, 0x01, 0x06, 0x01, 1, 1, 3, 3, 0xFF }, 0, 9); } catch { } try { c.Close(); } catch { } }
+            if (c != null) { if (parar) { try { fluxo?.Write(new byte[] { 0x81, 0x01, 0x06, 0x01, 1, 1, 3, 3, 0xFF }, 0, 9); } catch { } } try { c.Close(); } catch { } }
             fluxo = null;
         }
 

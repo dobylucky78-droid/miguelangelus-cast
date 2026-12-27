@@ -514,6 +514,11 @@ header{position:sticky;top:0;z-index:60}
 #btnArTopo.on{background:var(--vivo)!important;border-color:var(--vivo)!important;color:#fff!important;font-weight:600}
 #ytVivoTopo{background:var(--vivo);border-color:var(--vivo);color:#fff;font-weight:600}
 #ytVivoTopo.on{background:var(--vivox);color:var(--vivo)}
+/* (0.1.47) botões do topo que não mudam de lugar: o "Entrar ao vivo" guarda o espaço mesmo escondido, e o de
+   transmissão tem largura fixa (o relógio "· 00:12" não empurra nada) e fica afastado do Gravar */
+#ytVivoTopo[hidden]{display:inline-flex!important;visibility:hidden}
+#ytVivoTopo{min-width:200px;justify-content:center}
+#btnArTopo{min-width:240px;justify-content:center;font-variant-numeric:tabular-nums;margin-left:18px}
 #foneTopo{min-height:30px;padding:2px 12px;border-radius:20px;font-size:12px}
 #foneTopo.on{background:var(--acx);border-color:var(--ac);color:var(--ac);font-weight:600}
 /* (0.1.33) Via Sacra e banco de imagens */

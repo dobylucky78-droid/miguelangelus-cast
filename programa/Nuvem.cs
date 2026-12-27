@@ -340,6 +340,30 @@ namespace MiguelAngelusCast
             catch (Exception e) { Registro.Erro("nuvem: guardar a versão anterior", e); }
         }
 
+        // (0.1.47) 27/12/2026: o Cast de casa mandou a capa dele e a igreja, que estava com a live em "Privada", passou a
+        // criar a live como Pública, com a descrição e a missa escolhida de casa. O que é DESTA transmissão (quem vê,
+        // descrição, data, celebração escolhida, textos do dia, capela) fica como está neste computador; da nuvem vem só a
+        // cara da capa (disposição, fundo, letras, cores, paróquia, brasão, estilos e ajustes).
+        static readonly string[] capaDesteComputador = {
+            "YtPrivacidade", "YtDescricao", "YtCategoria", "MiguelEscolhida", "MiguelPreparadas", "MiguelLocal", "Quando", "Celebracao",
+            "Tipo", "Tema", "Titulo", "Chamada", "Extra", "Celebrante", "Proxima", "Folheto", "Imagem", "EsperaAuto", "EsperaMin" };
+        internal static byte[] MesclarCapa(byte[] local, byte[] nuvem)
+        {
+            try
+            {
+                var n = System.Text.Json.Nodes.JsonNode.Parse(nuvem)?.AsObject();
+                var l = System.Text.Json.Nodes.JsonNode.Parse(local)?.AsObject();
+                if (n == null || l == null) return nuvem;
+                foreach (var k in capaDesteComputador)
+                {
+                    if (l.TryGetPropertyValue(k, out var v)) n[k] = v?.DeepClone();
+                    else n.Remove(k);
+                }
+                return Encoding.UTF8.GetBytes(n.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            }
+            catch (Exception e) { Registro.Erro("nuvem: juntar a capa", e); return local; }
+        }
+
         public sealed record Resultado(int Recebidos, int Enviados, string Erro);
 
         // baixar=false: só envia o que mudou aqui (com o Cast aberto, o que chega da nuvem espera o próximo "Atualizar"/abrir)
@@ -376,6 +400,7 @@ namespace MiguelAngelusCast
                     {
                         if (!baixar) continue;
                         var novo = await Baixar(rem.Id);
+                        if (dados != null && nome.Equals("capa.json", StringComparison.OrdinalIgnoreCase)) novo = MesclarCapa(dados, novo);
                         if (Hash(novo) != h)
                         {
                             GuardarAnterior(f);

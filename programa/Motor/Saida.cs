@@ -81,6 +81,8 @@ namespace MiguelAngelusCast.Motor
         Process cod; Thread escritor, leitor, erros;
         volatile bool codRodando;
         public bool Codificando => codRodando;   // (0.1.37) para o Fôlego
+        // (0.1.47) há quanto tempo o codificador (re)começou: na partida o FFmpeg mede menos de 1× por uns segundos
+        public double SegundosCod => codRodando && relogioCod != null ? relogioCod.Elapsed.TotalSeconds : 0;
         byte[] yuvPronto, yuvTrab; volatile bool temQuadro;
         readonly Dictionary<string, Retransmissor> rets = new Dictionary<string, Retransmissor>();
         public bool AoVivo { get; private set; }

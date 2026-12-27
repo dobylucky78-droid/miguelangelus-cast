@@ -215,6 +215,9 @@ namespace MiguelAngelusCast.Motor
             await using (var proc = fab.CreateBuilder().WithLanguage("pt").WithThreads(threads)
                 .WithPrompt("Homilia da Santa Missa. Irmãos e irmãs, o Evangelho de hoje nos fala de Jesus Cristo, de Deus Pai e do Espírito Santo.")
                 .WithProgressHandler(pc => { Estado = $"transcrevendo \"{nome}\": {pc}%"; mudou?.Invoke(); })
+                // (0.1.47) 27/12: ao entrar no ar o Whisper só parava no fim do trecho que estava lendo (o Cast levava ~50 s
+                // para fechar): antes de cada trecho de 30 s, confere se pediram para parar
+                .WithEncoderBeginHandler(_ => !ct.IsCancellationRequested)
                 .Build())
             {
                 await foreach (var seg in proc.ProcessAsync(som, ct))
