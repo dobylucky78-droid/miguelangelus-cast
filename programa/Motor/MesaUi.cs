@@ -93,7 +93,7 @@ namespace MiguelAngelusCast.Motor
 
         // só guardamos o que o Cast usa (a mesa manda milhares de valores)
         static bool Interessa(string c) =>
-            c == "model" || c == "firmware" || c == "var.currentShow" || c == "var.currentSnapshot" ||
+            c == "model" || c == "firmware" || c == "var.currentShow" || c == "var.currentSnapshot" || c == "mgmask" ||
             (c.StartsWith("i.") || c.StartsWith("a.") || c.StartsWith("l.") || c.StartsWith("p.")) &&
             (c.EndsWith(".name") || c.EndsWith(".mute") || c.EndsWith(".mix") || c.EndsWith(".delay") || c.EndsWith(".stereoIndex") || c.EndsWith(".matrix")) &&
             c.Split('.').Length == 3 ||
@@ -158,6 +158,9 @@ namespace MiguelAngelusCast.Motor
         {
             if (!Conectada) return null;
             var nome = NomeAux(aux1); var rot = $"AUX {aux1}" + (string.IsNullOrEmpty(nome) ? "" : " · " + nome);
+            // (0.1.48) Missa de 27/12: ~40 s de live muda no canto de entrada, provavelmente o "ALL" (mudo geral) do app da mesa.
+            // Na Ui o mudo geral é o bit 23 de "mgmask" (o mesmo que o MiguelAngelus Mesa usa). Só avisa; nunca desliga.
+            if (MudoGeral) return "a mesa está com o MUDO GERAL (botão ALL) ligado: a live está sem som — desligue o ALL no app da mesa";
             if (Valor($"a.{aux1 - 1}.mute") == "1") return rot + " está MUDA na mesa";
             if (double.TryParse(Valor($"a.{aux1 - 1}.mix"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var f) && f < 0.01)
                 return rot + ": o fader está no mínimo na mesa";
@@ -176,6 +179,7 @@ namespace MiguelAngelusCast.Motor
         static readonly System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
         public double? MasterAux(int aux1) => double.TryParse(Valor($"a.{aux1 - 1}.mix"), System.Globalization.NumberStyles.Float, inv, out var f) ? f : (double?)null;
         public bool AuxMuda(int aux1) => Valor($"a.{aux1 - 1}.mute") == "1";
+        public bool MudoGeral => int.TryParse(Valor("mgmask"), out var mg) && (mg & (1 << 23)) != 0;
         public bool AuxComoMatrix(int aux1) => Valor($"a.{aux1 - 1}.matrix") == "1";
 
         // ÚNICO comando que o Cast manda para a mesa: o fader (0–1) do master de uma aux

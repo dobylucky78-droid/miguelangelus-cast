@@ -11,7 +11,9 @@ namespace MiguelAngelusCast.Motor
     {
         public bool Ligado = true;
         public double AlvoLufs = -16;
-        public double MaxSubirDb = 24, MaxDescerDb = 12;
+        // (0.1.48) subia até +24 dB: na Missa de 27/12 a leitora chegava a −40 LUFS e em ~12 s a live ficou alta demais
+        // (pico −0,9 dB, encostado no limitador). Agora sobe no máximo +9 dB; o resto é avisar para subir a Aux na mesa.
+        public double MaxSubirDb = 9, MaxDescerDb = 12;
         const double PortaoLufs = -50;           // abaixo disso (antes do ganho) é pausa/silêncio
         const float Teto = 0.891f;               // −1 dBFS
         const int Taxa = 48000, Antecipa = Taxa * 5 / 1000;
@@ -116,11 +118,11 @@ namespace MiguelAngelusCast.Motor
                 // (0.1.18) som baixo da mesa: o nivelador pediu mais do que pode subir; conta só os blocos com som
                 if (Ligado && AlvoLufs - LufsEntrada > MaxSubirDb + 2) { if (blocosNoTeto < 100000) blocosNoTeto++; }
                 else if (blocosNoTeto > 0) blocosNoTeto = Math.Max(0, blocosNoTeto - 3);
-                if (Ligado && ganhoDb > 12) { if (blocosAlto < 100000) blocosAlto++; }
+                if (Ligado && ganhoDb > MaxSubirDb - 0.5) { if (blocosAlto < 100000) blocosAlto++; }
                 else if (blocosAlto > 0) blocosAlto = Math.Max(0, blocosAlto - 3);
             }
-            // velocidade: sobe devagar (2 dB/s), desce mais rápido (6 dB/s) — a cada bloco de 100 ms
-            double passo = alvoGanhoDb > ganhoDb ? 0.2 : 0.6;
+            // velocidade: sobe devagar (1 dB/s; era 2 até a 0.1.47), desce mais rápido (6 dB/s) — a cada bloco de 100 ms
+            double passo = alvoGanhoDb > ganhoDb ? 0.1 : 0.6;
             // se o momentâneo já estoura muito o alvo, desce ainda mais rápido
             if (momentaneo + ganhoDb > AlvoLufs + 8) passo = 1.5;
             ganhoDb += Math.Clamp(alvoGanhoDb - ganhoDb, -passo, passo);

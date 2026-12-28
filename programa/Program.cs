@@ -26,8 +26,9 @@ namespace MiguelAngelusCast
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new Principal());
-            // com o rastreio aberto, encerra na hora (desmontar NDI e modelos de rosto prendia o kit ao fechar)
-            if (Rastreio.Rastreador.Usado) Environment.Exit(0);
+            // com o rastreio aberto, encerra na hora (desmontar NDI e modelos de rosto prendia o kit ao fechar).
+            // (0.1.48) sempre: na igreja (27/12) o processo escreveu "fechou" e ficou vivo, sem janela, com ~1,5 GB.
+            Environment.Exit(0);
             return 0;
         }
     }

@@ -108,6 +108,12 @@
           </div>
           <label class="c2">Duração <b id="durTxt">0,5 s</b><input id="dur" type="range" min="100" max="3000" step="100" value="500"></label>
           <button id="btnTravar" class="peq" title="Trava a janela onde está: nada rola sozinho (Stream Dock, roteiro, cenas) e o Preview e o Programa ficam à vista. As listas de dentro continuam rolando. Vale só no Ao vivo.">🔓 Travar a tela</button>
+          <!-- (0.1.48) Missa de 27/12: quem prega só se sabe na hora; trocar a pessoa seguida exigia ir à aba Câmera que segue -->
+          <div id="seguirRapido" class="seg-rapido" hidden>
+            <div class="dica">🎯 Câmera seguindo:</div>
+            <div id="seguirRapidoLista" class="seg-lista"></div>
+            <div id="seguirRapidoMsg" class="dica" style="color:var(--ac)"></div>
+          </div>
         </div>
         <div class="mon">
           <div class="rot"><span style="color:var(--vivo)">Programa</span><span id="nomePg"></span></div>
@@ -1232,6 +1238,8 @@
               <option value="4500">4.500 kbps (recomendado 1080p)</option>
               <option value="6000">6.000 kbps (internet boa)</option>
               <option value="8000">8.000 kbps (placa de vídeo + internet muito boa)</option>
+              <option value="10000">10.000 kbps (1080p, placa de vídeo + internet muito boa)</option>
+              <option value="12000">12.000 kbps (máximo do YouTube para 1080p)</option>
             </select></label>
           <label class="dica" style="display:flex;gap:6px;align-items:center" title="Se o YouTube estiver recebendo bem menos do que o Cast manda, ou se o computador não der conta de codificar, o Cast baixa um degrau (6.000 → 4.500 → 3.500 → 2.500…). Também baixa se a internet apertar (descartando imagem por 8 s, ou 3 apertos em 2 min). Depois de 10 min sem problema, sobe de volta um degrau por vez até a taxa com que a live começou (no máximo 2 subidas por live). Cada troca reinicia o envio por ~3 s; a live continua e a gravação segue num arquivo novo."><input type="checkbox" id="ajQualAuto" style="margin:0;width:auto" checked> taxa dinâmica: baixar sozinho se a internet ou o computador não derem conta, e subir de volta quando melhorar</label>
           <label class="c2">Resolução da transmissão

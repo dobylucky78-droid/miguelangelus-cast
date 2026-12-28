@@ -1753,7 +1753,21 @@ function renderPessoas(m) {
     ${m.emUso === p.nome ? '<span style="color:var(--ok)">em uso</span>' : `<button class="peq" data-usarp="${esc(p.id)}">Usar</button>`}<button class="peq" data-apagarp="${esc(p.id)}">Apagar</button></span></div>`).join('')
     : '<p class="dica" style="margin:0">Nenhum cadastro guardado.</p>';
   if (m.msg) $('#rtPessoasMsg').textContent = m.msg;
+  renderSeguirRapido(m);
 }
+// (0.1.48) atalho no Ao vivo: escolher na hora quem a câmera segue (ex.: o padre que vai pregar), sem ir à aba Câmera que segue
+function renderSeguirRapido(m) {
+  const l = m.lista || [];
+  $('#seguirRapido').hidden = !l.length;
+  $('#seguirRapidoLista').innerHTML = l.map(p => `<button class="peq${m.emUso === p.nome ? ' sel' : ''}" data-seguirp="${esc(p.id)}" title="A câmera do rastreio passa a seguir ${esc(p.nome)}">${esc(p.nome)}</button>`).join('')
+    + `<button class="peq" data-seguirp="" title="A câmera para de seguir (fica onde está)">⏸ Parar</button>`;
+  if (m.msg) $('#seguirRapidoMsg').textContent = m.msg;
+}
+$('#seguirRapidoLista').addEventListener('click', e => {
+  const b = e.target.closest('[data-seguirp]'); if (!b) return;
+  if (b.dataset.seguirp) { enviar({ tipo: 'rtUsarPessoa', id: b.dataset.seguirp, seguir: true }); }
+  else enviar({ tipo: 'rtSeguir', sim: false });
+});
 $('#rtPessoasLista').addEventListener('click', e => {
   const u = e.target.closest('[data-usarp]'), a = e.target.closest('[data-apagarp]');
   if (u) enviar({ tipo: 'rtUsarPessoa', id: u.dataset.usarp });

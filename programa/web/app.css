@@ -587,3 +587,8 @@ dialog.banco{width:min(980px,94vw)}
 .ct-cartao-nome{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ct-botoes{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
 .ct-botoes .ct-lixo{margin-left:auto}
+
+/* (0.1.48) atalho do seguir no Ao vivo */
+.seg-rapido{margin-top:10px;display:flex;flex-direction:column;gap:4px;align-items:stretch;max-width:220px}
+.seg-lista{display:flex;flex-wrap:wrap;gap:4px}
+.seg-lista .peq.sel{background:var(--ok);color:#06130b;border-color:var(--ok)}

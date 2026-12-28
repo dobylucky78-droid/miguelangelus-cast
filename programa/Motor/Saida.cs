@@ -132,8 +132,35 @@ namespace MiguelAngelusCast.Motor
                 int fs = Math.Max(16, alt / 26);
                 filtros.Add($"drawtext=fontfile='C\\:/Windows/Fonts/arialbd.ttf':text='TESTE {versao}  {alt}p {Cfg.Kbps} kbps {nomeCod}  %{{localtime\\:%H\\\\\\:%M\\\\\\:%S}}'" +
                             $":x=20:y=h-th-20:fontsize={fs}:fontcolor=yellow:box=1:boxcolor=black@0.6:boxborderw=8");
+                // (0.1.48) 2ª linha com o som (ganho, nivelar, acabamento, pico), relida do arquivo a cada quadro: na Missa
+                // de 27/12 o ganho mudou 4 vezes e isso não aparecia na live para comparar depois
+                if (PrepararMarcaSom() is string arq)
+                    filtros.Add($"drawtext=fontfile='C\\:/Windows/Fonts/arial.ttf':textfile='{arq}':reload=1" +
+                                $":x=20:y=h-th-{20 + fs * 2}:fontsize={Math.Max(14, fs * 3 / 4)}:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=6");
             }
             return filtros.Count == 0 ? "" : "-vf \"" + string.Join(",", filtros) + "\" ";
+        }
+        // arquivo da 2ª linha da marca: numa pasta sem acento nem espaço (o filtro do FFmpeg é exigente com o caminho)
+        static readonly string marcaSomArq = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "MiguelAngelusCast", "marca-som.txt");
+        static string PrepararMarcaSom()
+        {
+            try
+            {
+                if (marcaSomArq.Any(ch => ch > 127 || ch == ' ' || ch == '\'')) return null;
+                Directory.CreateDirectory(Path.GetDirectoryName(marcaSomArq));
+                if (!File.Exists(marcaSomArq)) File.WriteAllText(marcaSomArq, "som: ...");
+                return marcaSomArq.Replace('\\', '/').Replace(":", "\\:");   // como o fontfile: C\:/…
+            }
+            catch { return null; }
+        }
+        // chamado pela tela (~1 vez por segundo) com a linha do som; grava num temporário e troca, para o FFmpeg nunca ler pela metade
+        static string ultimaMarcaSom = ""; static bool avisouMarcaSom;
+        public void AtualizarMarcaSom(string linha)
+        {
+            if (!Cfg.MarcaTeste || linha == ultimaMarcaSom) return;
+            // escreve no lugar (o FFmpeg relê o arquivo a cada quadro e pode estar com ele aberto: aí tenta no próximo segundo)
+            try { File.WriteAllText(marcaSomArq, linha); ultimaMarcaSom = linha; }
+            catch (Exception e) { if (!avisouMarcaSom) { avisouMarcaSom = true; Registro.Info("marca de teste: não deu para atualizar a linha do som (" + e.Message + ")"); } }
         }
         public string ResolucaoSaida => Cfg.AlturaSaida >= A ? $"{L}x{A}" : $"{(int)Math.Round(L * (double)Cfg.AlturaSaida / A / 2) * 2}x{Cfg.AlturaSaida}";
         public static readonly string[] ModosGravarAuto = { "", "live", "camera", "horario" };
@@ -438,7 +465,8 @@ namespace MiguelAngelusCast.Motor
         // Missa de 29/11/2026: 1080p a 6000 kbps no OpenH264 (processador) e o YouTube recebendo só 2655 kbps → som esticado,
         // grave e "fritando". Com 2500 kbps ficou limpo. A troca reinicia o codificador e reconecta os destinos (~3 s sem
         // sinal: a live continua; a gravação segue num arquivo novo).
-        public static readonly int[] Degraus = { 8000, 6000, 4500, 3500, 2500, 1800 };
+        // (0.1.48) 10000 e 12000: na Missa de 27/12 (1080p, NVIDIA) 8000 passou com o processador em ~52% e 0 quadros perdidos
+        public static readonly int[] Degraus = { 12000, 10000, 8000, 6000, 4500, 3500, 2500, 1800 };
         public double VelocidadeCod { get; private set; } = 1;      // "speed=" do FFmpeg (1 = tempo real)
         int geracao;                                                 // muda a cada (re)início do codificador
         public string TrocarKbps(int kbps, string motivo)

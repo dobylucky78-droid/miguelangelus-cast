@@ -54,6 +54,13 @@ namespace MiguelAngelusCast
                 // (0.1.12) leva para a nuvem o que mudou nesta sessão (até 8 s; sem internet, vai na próxima vez)
                 if (Nuvem.Ligada) try { System.Threading.Tasks.Task.Run(() => Nuvem.Sincronizar(false)).Wait(8000); } catch { }
                 Registro.Info("fechou");
+                // (0.1.48) vigia do fechamento: se algo (NDI, WebView2, placa) prender a saída, encerra à força em 10 s
+                new System.Threading.Thread(() =>
+                {
+                    System.Threading.Thread.Sleep(10000);
+                    Registro.Info("o fechamento demorou mais de 10 s: encerrando à força");
+                    try { System.Diagnostics.Process.GetCurrentProcess().Kill(); } catch { }
+                }) { IsBackground = true }.Start();
             };
         }
 
@@ -126,6 +133,15 @@ namespace MiguelAngelusCast
                 relogioSom.Tick += (s, e) =>
                 {
                     var (pe, pd, re, rd) = som.Nivel();
+                    // (0.1.48) live sem som: no ar, sem o mudo do Cast, e o pico abaixo de −50 dB por mais de 15 s
+                    if (saida.AoVivo && !som.Mudo && !som.CenaMuda && Math.Max(pe, pd) < -50) { if (silencioDesde == null) silencioDesde = DateTime.Now; }
+                    else { if (silencioDesde is DateTime sd && (DateTime.Now - sd).TotalSeconds > 15) Registro.Info($"som: a live ficou {(DateTime.Now - sd).TotalSeconds:0} s sem som (desde {sd:HH:mm:ss})"); silencioDesde = null; }
+                    // (0.1.48) 2ª linha da marca de teste: o som do jeito que está agora (1 vez por segundo)
+                    if (saida.Cfg.MarcaTeste && Environment.TickCount64 - marcaSomEm > 1000)
+                    {
+                        marcaSomEm = Environment.TickCount64;
+                        saida.AtualizarMarcaSom($"som: ganho {som.Cfg.GanhoDb:+0;-0;0} dB   nivelar {(som.Cfg.Nivelar ? $"ligado ({som.Nivel2.GanhoDb:+0;-0;0} dB)" : "desligado")}   acabamento {(som.Cfg.Acabamento ? "ligado" : "desligado")}   pico {Math.Max(pe, pd):0} dB");
+                    }
                     Enviar(new { tipo = "nivel", pe = Math.Round(pe, 1), pd = Math.Round(pd, 1), re = Math.Round(re, 1), rd = Math.Round(rd, 1), mudo = som.Mudo, estado = som.Estado, nome = NomeSom(), avisoMesa = AvisoMesa(),
                         niv = som.Cfg.Nivelar, nivGanho = Math.Round(som.Nivel2.GanhoDb, 1), lufs = Math.Round(som.Nivel2.LufsSaida, 1), lim = Math.Round(som.Nivel2.ReducaoLimitadorDb, 1), atraso = som.Cfg.AtrasoMs, abaixado = som.Abaixado, cenaSom = som.SomDaCena, cenaMuda = som.CenaMuda,
                         auxLive = auxLive?.Situacao ?? "", auxLiveAcao = auxLive?.UltimaAcao ?? "", auxLiveModo = som.Cfg.AuxLiveModo, auxLiveTravado = auxLive?.Travado ?? false,
@@ -774,8 +790,13 @@ namespace MiguelAngelusCast
         }
         int DeslocSom() => som.Cfg.Dispositivo.StartsWith("asio:") ? 0 : Perfis.Deslocamento(dispositivosSom?.FirstOrDefault(d => d.id == som.Cfg.Dispositivo)?.nome ?? som.NomeAtual);
         // a aux da transmissão está muda ou com o fader no mínimo na mesa?
+        DateTime? silencioDesde; long marcaSomEm;
         string AvisoMesa()
         {
+            // (0.1.48) Missa de 27/12: ~40 s de live muda no canto de entrada (mudo da mesa) e ninguém viu no Cast
+            if (mesaSom.MudoGeral) return "a mesa está com o MUDO GERAL (botão ALL) ligado: a live está sem som — desligue o ALL no app da mesa";
+            if (silencioDesde is DateTime sd && (DateTime.Now - sd).TotalSeconds > 15)
+                return $"a live está SEM SOM há {(DateTime.Now - sd).TotalSeconds:0} s: confira na mesa se os microfones estão abertos para a Aux da live (e se ninguém ligou o mudo)";
             if (auxLive?.Bloqueio != null && (som.Cfg.AuxMisturaModo != "desligado" || som.Cfg.AuxLiveModo != "desligado")) return auxLive.Bloqueio;   // (0.1.22) mesmo sem entrada de som
             if (string.IsNullOrEmpty(som.Cfg.Dispositivo)) return null;
             foreach (var n in som.Cfg.Canais)
@@ -2005,7 +2026,15 @@ namespace MiguelAngelusCast
                         var pe = Pessoas.Achar(Txt("id")); string msg = null;
                         if (pe == null) msg = "Cadastro não encontrado.";
                         else if (rastreio == null) msg = "Abra a câmera do rastreio primeiro.";
-                        else { rastreio.UsarCadastro(pe.Assinatura, pe.Nome); msg = "Seguindo o rosto de " + pe.Nome + " (ligue \"Seguir\")."; }
+                        else
+                        {
+                            rastreio.UsarCadastro(pe.Assinatura, pe.Nome);
+                            // (0.1.48) atalho do Ao vivo já liga o seguir; e o aviso do roteiro não fica com o nome antigo
+                            if (Sim("seguir")) { rastreio.MudarSeguir(true); msg = "Câmera seguindo " + pe.Nome + "."; }
+                            else msg = "Seguindo o rosto de " + pe.Nome + " (ligue \"Seguir\").";
+                            roteiro?.AvisoExtra("🎯 Câmera seguindo " + pe.Nome + ".");
+                            Registro.Info("rastreio: trocou para o cadastro \"" + pe.Nome + "\"");
+                        }
                         Enviar(new { tipo = "rtPessoas", lista = Pessoas.Resumo(), cadastrado = rastreio?.CadastroAtual != null, emUso = rastreio?.NomeCadastro, msg });
                         break;
                     }
