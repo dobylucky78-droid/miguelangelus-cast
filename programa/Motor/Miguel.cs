@@ -19,6 +19,7 @@ namespace MiguelAngelusCast.Motor
         public DateTime Quando;
         public string Tipo = "", Texto = "", LocalNome = "", LocalSigla = "";
         public string Capa = "";            // id da ilustração do folheto no MiguelAngelus ("" = roteiro sem ilustração)
+        public string Liturgia = "";        // (1.0.1) nome litúrgico do roteiro (MiguelAngelus 1.9.41+; "" = sem roteiro ou versão antiga)
         public bool TemRoteiro;
         public bool EhMissa => Tipo == "Missa" || Tipo == "Crisma" || Tipo == "Primeira Eucaristia";
     }
@@ -240,7 +241,7 @@ namespace MiguelAngelusCast.Motor
                     var loc = c.TryGetProperty("local", out var lo) ? lo : default;
                     nova.Add(new Celebracao
                     {
-                        Quando = q, Tipo = S(c, "tipo"), Texto = S(c, "texto"), LocalNome = S(loc, "nome"), LocalSigla = S(loc, "sigla"), Capa = S(c, "capa"),
+                        Quando = q, Tipo = S(c, "tipo"), Texto = S(c, "texto"), LocalNome = S(loc, "nome"), LocalSigla = S(loc, "sigla"), Capa = S(c, "capa"), Liturgia = S(c, "liturgia"),
                         TemRoteiro = c.TryGetProperty("temRoteiro", out var tr) && tr.ValueKind == JsonValueKind.True
                     });
                 }
@@ -317,9 +318,12 @@ namespace MiguelAngelusCast.Motor
                 if (Brasao != "" && System.IO.File.Exists(ArquivoCapa(Brasao))) m1 = ArquivoCapa(Brasao);
                 if (Logo != "" && System.IO.File.Exists(ArquivoCapa(Logo))) m2 = ArquivoCapa(Logo);
             }
-            if (c.Quando == quando && c.Proxima == proxima && c.Folheto == folheto && c.Imagem == imagem && c.Marca1 == m1 && c.Marca2 == m2) return null;
+            // (1.0.1) nome da celebração do roteiro do MiguelAngelus (ex.: "7º Dia na Oitava do Natal"): vale mais que o calendário do
+            // Cast, que não sabe se a paróquia celebra o dia ou a véspera da solenidade. "Nome — Solenidade" → só o nome.
+            var lit = (e.Liturgia ?? "").Split(new[] { " — " }, StringSplitOptions.None)[0].Trim();
+            if (c.Quando == quando && c.Proxima == proxima && c.Folheto == folheto && c.Imagem == imagem && c.Marca1 == m1 && c.Marca2 == m2 && c.CelebracaoMiguel == lit) return null;
             var n = JsonSerializer.Deserialize<CapaCfg>(JsonSerializer.Serialize(c));
-            n.Quando = quando; n.Proxima = proxima; n.Folheto = folheto; n.Imagem = imagem; n.Marca1 = m1; n.Marca2 = m2;
+            n.Quando = quando; n.Proxima = proxima; n.Folheto = folheto; n.Imagem = imagem; n.Marca1 = m1; n.Marca2 = m2; n.CelebracaoMiguel = lit;
             return n;
         }
     }

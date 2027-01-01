@@ -592,3 +592,21 @@ dialog.banco{width:min(980px,94vw)}
 .seg-rapido{margin-top:10px;display:flex;flex-direction:column;gap:4px;align-items:stretch;max-width:220px}
 .seg-lista{display:flex;flex-wrap:wrap;gap:4px}
 .seg-lista .peq.sel{background:var(--ok);color:#06130b;border-color:var(--ok)}
+
+/* (1.0.1) câmera no Ao vivo, embaixo do Preview */
+.cv-barra{display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap}
+.cv-barra #cvAbrir.ativo{background:var(--ac);color:var(--onac)}
+.cv-corpo{display:flex;align-items:center;gap:8px;flex-wrap:wrap;user-select:none;touch-action:none}
+.cv-corpo select{max-width:200px}
+.cv-pad{display:inline-flex;gap:3px}
+.cv-pad button{min-width:34px;min-height:30px;padding:0 6px;font-size:15px}
+.cv-pad button:active{background:var(--ac);color:var(--onac)}
+.cv-corpo.sem .cv-pad button{opacity:.45;pointer-events:none}
+.cv-vel{display:inline-flex;align-items:center;gap:4px}
+.cv-vel input{width:80px}
+.cv-aviso{font-size:12px;color:var(--su)}
+.cv-corpo.no-ar .cv-aviso{color:var(--vivo);font-weight:600}
+.cv-corpo.no-ar .cv-pad button{border-color:var(--vivo)}
+/* (1.0.1) 🎶 músicos no canto no Ao vivo */
+.mu-vivo{margin-top:10px;display:flex;flex-direction:column;gap:4px;max-width:220px}
+.mu-vivo.pausado #muVivoTxt{color:var(--su)}

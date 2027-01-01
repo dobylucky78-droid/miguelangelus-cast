@@ -345,7 +345,7 @@ namespace MiguelAngelusCast
         // descrição, data, celebração escolhida, textos do dia, capela) fica como está neste computador; da nuvem vem só a
         // cara da capa (disposição, fundo, letras, cores, paróquia, brasão, estilos e ajustes).
         static readonly string[] capaDesteComputador = {
-            "YtPrivacidade", "YtDescricao", "YtCategoria", "MiguelEscolhida", "MiguelPreparadas", "MiguelLocal", "Quando", "Celebracao",
+            "YtPrivacidade", "YtDescricao", "YtCategoria", "MiguelEscolhida", "MiguelPreparadas", "MiguelLocal", "Quando", "Celebracao", "CelebracaoMiguel",
             "Tipo", "Tema", "Titulo", "Chamada", "Extra", "Celebrante", "Proxima", "Folheto", "Imagem", "EsperaAuto", "EsperaMin" };
         internal static byte[] MesclarCapa(byte[] local, byte[] nuvem)
         {

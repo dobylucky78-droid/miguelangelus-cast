@@ -24,6 +24,8 @@ namespace MiguelAngelusCast
         readonly MesaUi mesaSom = new MesaUi(); AuxLive auxLive; SnapshotsMesa snapMesa;
         volatile bool somCfgPendente;
         readonly Timer relogioSom = new Timer { Interval = 100 };
+        // (1.0.1) 🎶 músicos no canto
+        Musicos musicos; readonly Timer relogioMusicos = new Timer { Interval = 500 }; string musicosAntes = "";
         CoreWebView2SharedBuffer monitores;
         readonly Timer relogio = new Timer { Interval = 1000 };
         volatile bool quadroPendente;
@@ -130,6 +132,8 @@ namespace MiguelAngelusCast
                 auxLive = new AuxLive(som, mesaSom, AuxSugerida);
                 auxLive.Mudou += () => Na(() => EnviarSomCfg(false));
                 snapMesa = new SnapshotsMesa(som, mesaSom, () => saida.AoVivo);
+                musicos = new Musicos(som, mesaSom); som.Saiu += musicos.Ouvir;
+                relogioMusicos.Tick += (s, e) => TiqueMusicos(); relogioMusicos.Start();
                 relogioSom.Tick += (s, e) =>
                 {
                     var (pe, pd, re, rd) = som.Nivel();
@@ -172,6 +176,7 @@ namespace MiguelAngelusCast
                 // (0.1.20) controle pelo celular (pareamento próprio do Cast; vem desligado)
                 Celular.Executar = Botao;
                 Celular.Estado = EstadoBotoes;
+                Celular.Imagem = ImagemCelular;   // (1.0.1) Preview e Programa no celular
                 Celular.Mudou += () => Na(EnviarCelular);
                 Celular.Iniciar();
                 // (0.1.11) atalhos dos botões feitos com o Cast em outra pasta (pen drive, zip) passam a abrir este; nunca numa cópia de teste
@@ -931,7 +936,7 @@ namespace MiguelAngelusCast
             var info = new
             {
                 tipo = "capa", cfg = c, modo, msg, cenas,
-                corAuto = Capa.CorAuto(c), corUsada = Capa.CorUsada(c), celebracaoAuto = Liturgia.Info(c.Quando).nome,
+                corAuto = Capa.CorAuto(c), corUsada = Capa.CorUsada(c), celebracaoAuto = Capa.CelebracaoAuto(c),
                 paletas = Capa.Paletas.ToDictionary(p => p.Key, p => new { nome = p.Value.Nome, amostra = ColorTranslator.ToHtml(p.Value.Amostra) }),
                 // (0.1.17) opções da capa e o nome da paróquia que vem do MiguelAngelus
                 modelos = Capa.Modelos.Select(x => new { id = x.id, nome = x.nome }), fundos = Capa.Fundos.Select(x => new { id = x.id, nome = x.nome }),
@@ -1243,6 +1248,61 @@ namespace MiguelAngelusCast
         }
 
         int inicioPedido;
+        // (1.0.1) Preview/Programa para o celular: os monitores da tela (640×360 RGBA) reduzidos a 320×180 (média de 2×2) em
+        // JPEG. Só quando o celular pede; com a janela minimizada ou no alívio a prévia para, e o celular vê a última imagem.
+        byte[] ImagemCelular(bool preview)
+        {
+            var baseMon = mesa?.Monitores ?? IntPtr.Zero; if (baseMon == IntPtr.Zero) return null;
+            int L = Mesa.ML, A = Mesa.MA, l = L / 2, a = A / 2;
+            var rgba = new byte[L * A * 4];
+            System.Runtime.InteropServices.Marshal.Copy(baseMon + (preview ? 0 : L * A * 4), rgba, 0, rgba.Length);
+            using var bmp = new Bitmap(l, a, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+            var bd = bmp.LockBits(new Rectangle(0, 0, l, a), System.Drawing.Imaging.ImageLockMode.WriteOnly, bmp.PixelFormat);
+            var linha = new byte[bd.Stride];
+            for (int y = 0; y < a; y++)
+            {
+                for (int x = 0; x < l; x++)
+                {
+                    int p0 = ((2 * y) * L + 2 * x) * 4, p1 = p0 + L * 4;
+                    for (int k = 0; k < 3; k++)   // RGBA → BGR
+                        linha[x * 3 + (2 - k)] = (byte)((rgba[p0 + k] + rgba[p0 + 4 + k] + rgba[p1 + k] + rgba[p1 + 4 + k] + 2) / 4);
+                }
+                System.Runtime.InteropServices.Marshal.Copy(linha, 0, bd.Scan0 + y * bd.Stride, bd.Stride);
+            }
+            bmp.UnlockBits(bd);
+            var enc = Array.Find(System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders(), e => e.FormatID == System.Drawing.Imaging.ImageFormat.Jpeg.Guid);
+            using var ps = new System.Drawing.Imaging.EncoderParameters(1);
+            ps.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 70L);
+            using var ms = new MemoryStream(); bmp.Save(ms, enc, ps); return ms.ToArray();
+        }
+
+        // (1.0.1) 🎶 músicos no canto: decide a cada 0,5 s; quem troca a cena é a mesa (com o efeito escolhido)
+        void TiqueMusicos()
+        {
+            if (musicos == null) return;
+            try
+            {
+                string item = null;
+                if (Miguel.Seguir && Miguel.AoVivo is AoVivoMiguel a && a.VivoIdx >= 0 && a.VivoIdx < a.Itens.Count) item = a.Itens[a.VivoIdx].tipo;
+                var ret = mesa.Retrato;
+                var ir = musicos.Tique(DateTime.Now, mesa.ParaAtual ?? mesa.ProgramaAtual, id => ret.TryGetValue(id ?? "", out var r) ? (r.fonte ?? "") : null, item);
+                if (ir != null) mesa.Direto(ir);
+                var txt = musicos.Situacao + "|" + musicos.UltimaAcao + "|" + musicos.Pausado;
+                if (txt != musicosAntes) { musicosAntes = txt; EnviarMusicos(); }
+            }
+            catch (Exception e) { Registro.Erro("músicos no canto", e); }
+        }
+        void EnviarMusicos()
+        {
+            if (musicos == null) return;
+            var c = musicos.Cfg;
+            Enviar(new
+            {
+                tipo = "musicos", modo = c.Modo, cena = c.Cena, espera = c.Espera, voltar = c.Voltar, peloRoteiro = c.PeloRoteiro,
+                situacao = musicos.Situacao, ultima = musicos.UltimaAcao, pausado = musicos.Pausado
+            });
+        }
+
         void EnviarInicio(string msg = null)
         {
             var c = Capa.Cfg; var lit = Liturgia.Info(c.Quando); int n = ++inicioPedido;
@@ -1365,6 +1425,21 @@ namespace MiguelAngelusCast
 
             switch (Txt("tipo"))
             {
+                case "musicosPedir": EnviarMusicos(); break;
+                case "musicosPausar": musicos?.Pausar(Sim("on")); EnviarMusicos(); break;
+                case "musicosCfg":
+                    if (musicos != null)
+                    {
+                        var c = musicos.Cfg;
+                        if (Txt("modo") is string mo) c.Modo = mo;
+                        if (Txt("cena") is string ce) c.Cena = ce;
+                        if (m.TryGetProperty("espera", out var es) && es.ValueKind == JsonValueKind.Number) c.Espera = es.GetDouble();
+                        if (m.TryGetProperty("voltar", out var vo) && vo.ValueKind == JsonValueKind.Number) c.Voltar = vo.GetDouble();
+                        if (m.TryGetProperty("peloRoteiro", out var pr)) c.PeloRoteiro = pr.ValueKind == JsonValueKind.True;
+                        musicos.Salvar(); Registro.Info($"🎶 músicos no canto: modo {c.Modo}, cena {c.Cena}, espera {c.Espera} s, voltar {c.Voltar} s, roteiro {c.PeloRoteiro}");
+                        EnviarMusicos();
+                    }
+                    break;
                 case "pronto":
                     web.CoreWebView2.PostSharedBufferToScript(monitores, CoreWebView2SharedBufferAccess.ReadOnly,
                         JsonSerializer.Serialize(new { tipo = "monitores", l = Mesa.ML, a = Mesa.MA, miniL = Mesa.MiniL, miniA = Mesa.MiniA, miniMax = Mesa.MiniMax }));

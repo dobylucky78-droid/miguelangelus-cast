@@ -24,7 +24,7 @@
   [hidden] { display: none !important; }
   .topo { display: flex; align-items: center; gap: 8px; padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px; background: var(--painel); border-bottom: 1px solid var(--borda); }
   .pt { width: 10px; height: 10px; border-radius: 50%; background: var(--sutil); flex: none; } .pt.on { background: var(--ok); }
-  .topo .nome { flex: 1; font-weight: 700; } .topo .nome b { color: var(--ac); }
+  .topo .nome { flex: 1; font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .topo .nome b { color: var(--ac); }
   .selo { font-size: 12px; padding: 3px 9px; border-radius: 20px; background: var(--painel2); color: var(--sutil); white-space: nowrap; font-weight: 600; }
   .selo.vivo { background: var(--vivo); color: #fff; } .selo.grav { background: #8a1c1c; color: #fff; }
   .faixa { background: #7a5b00; color: #fff; text-align: center; font-size: 14px; padding: 6px; }
@@ -52,6 +52,7 @@
   .sutil { color: var(--sutil); font-size: 13px; }
   #btOuvir { padding: 6px 10px; border-radius: 20px; font-size: 13px; font-weight: 700; } #btOuvir.on { background: var(--ok); border-color: var(--ok); color: #06210c; }
   .toast { position: fixed; left: 50%; bottom: 230px; transform: translateX(-50%); background: #333e; color: #fff; padding: 9px 16px; border-radius: 20px; font-size: 14px; z-index: 20; pointer-events: none; transition: opacity .3s; max-width: 90%; text-align: center; }
+  @media (max-width: 420px) { .topo .nome { font-size: 13px; line-height: 1.15; white-space: normal; } .topo { gap: 6px; } }
   @media (min-width: 700px) { main, .nav { max-width: 640px; width: 100%; margin: 0 auto; } }
 /* (0.1.33) 🕹 joystick virtual da câmera */
 .cam { margin: 0 14px 10px; background: var(--cx, #1d1d22); border-radius: 14px; padding: 10px 12px; }
@@ -66,6 +67,16 @@
 .zoom { display: flex; flex-direction: column; gap: 12px; }
 .zoom button { width: 64px; height: 64px; border-radius: 14px; border: 1px solid #555; background: #26262c; color: inherit; font-size: 26px; touch-action: none; }
 .zoom button.on { background: #f0c44c; color: #111; }
+/* (1.0.1) 📁 cenas do Cast */
+.pasta summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; }
+.pasta summary::-webkit-details-marker { display: none; }
+.pasta summary::after { content: '▸'; margin-left: auto; opacity: .6; }
+.pasta[open] summary::after { content: '▾'; }
+.cenas-grade { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.cenas-grade button { min-height: 48px; border-radius: 12px; border: 1px solid #444; background: #26262c; color: inherit; font-size: 14px; font-weight: 600; padding: 6px 8px; text-align: left; display: flex; gap: 6px; align-items: center; }
+.cenas-grade button span { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.cenas-grade button.ar { background: #c0392b; border-color: #e74c3c; color: #fff; }
+.cenas-grade button.pv { border-color: #2ecc71; box-shadow: inset 0 0 0 1px #2ecc71; }
 /* (0.1.33) 🎓 treinamento: cenas e botões */
 .trn { margin: 0 14px 10px; background: var(--cx, #1d1d22); border-radius: 14px; padding: 10px 12px; }
 .trn-cenas { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
@@ -81,6 +92,9 @@
 body.aba-treino main, body.aba-treino .nav { display: none !important; }
 body:not(.aba-treino) #trn { display: none !important; }
 #btCam.on { background: #f0c44c; color: #111; border-radius: 8px; }
+/* (1.0.1) 🖼 imagem do Preview e do Programa */
+.mini { display: block; width: 100%; aspect-ratio: 16 / 9; margin-top: 8px; border-radius: 8px; background: #000; object-fit: contain; }
+#btImg { padding: 6px 9px; flex: none; border-radius: 20px; font-size: 13px; font-weight: 700; } #btImg.on { background: var(--ac); border-color: var(--ac); color: #1b1503; }
 </style>
 </head>
 <body>
@@ -103,6 +117,7 @@ body:not(.aba-treino) #trn { display: none !important; }
   <img src="/icone.svg" alt="" style="width:30px;height:30px;border-radius:7px">
   <span class="nome"><b>Miguel</b>Angelus Cast</span>
   <button id="btCam" title="Joystick da câmera">🕹</button>
+  <button id="btImg" title="Mostrar a imagem do Preview e do Programa (gasta mais bateria e Wi-Fi)">🖼</button>
   <button id="btOuvir" title="Ouvir aqui o som da transmissão (use fone na igreja)">🎧</button>
   <span id="seloGrav" class="selo grav" hidden>⏺ REC</span>
   <span id="seloVivo" class="selo">fora do ar</span>
@@ -111,8 +126,14 @@ body:not(.aba-treino) #trn { display: none !important; }
 <div id="abas" class="abas" hidden><button data-aba="vivo">● Ao vivo</button><button data-aba="treino">🎓 Treinamento</button></div>
 
 <main>
-  <div class="cx ar"><div class="r">No ar (Programa)</div><div class="v" id="vPrograma">—</div></div>
-  <div class="cx pv"><div class="r">Preparado (Preview)</div><div class="v" id="vPreview">—</div></div>
+  <div class="cx ar"><div class="r">No ar (Programa)</div><div class="v" id="vPrograma">—</div><img id="imgPg" class="mini" alt="" hidden></div>
+  <div class="cx pv"><div class="r">Preparado (Preview)</div><div class="v" id="vPreview">—</div><img id="imgPv" class="mini" alt="" hidden></div>
+  <!-- (1.0.1) 📁 cenas do Cast: toque = Preparado (Preview); quem põe no ar é o ● PÔR NO AR -->
+  <details id="cenasPasta" class="cx pasta">
+    <summary><span class="r">📁 Cenas</span> <span id="cenasN" class="sutil"></span></summary>
+    <div id="cenasLista" class="cenas-grade"></div>
+    <div class="sutil" style="margin-top:6px">Toque numa cena para deixá-la no <b>Preparado</b>. Depois, <b>● PÔR NO AR</b>.</div>
+  </details>
   <div class="cx">
     <div class="r">Roteiro</div>
     <div class="v" id="vMomento" style="font-size:19px">—</div>
@@ -194,6 +215,13 @@ function render() {
     document.querySelectorAll('[data-trn]').forEach(b => b.classList.toggle('on', !!t[b.dataset.trn]));
   }
   if (c.gravando) $('#seloGrav').textContent = '⏺ ' + fmt(c.tempoGrav);
+  // (1.0.1) 📁 cenas: na ordem do Cast, sem as do treinamento; vermelha = no ar, verde = preparada
+  const todas = (c.cenas || []).filter(x => !(x.id || '').startsWith('trn-'));
+  const icone = f => { f = f || ''; return f.startsWith('capa:') ? '🏛' : f.startsWith('video:') ? '🎬' : /^(imagem|fundo):/.test(f) ? '🖼' : f.startsWith('ndi:') ? '📡' : f.startsWith('webcam:') ? '📷' : /^(tela|janela):/.test(f) ? '🖥' : f.startsWith('cor:') ? '🎨' : '🎥'; };
+  const limpa = s => String(s || '').replace(/[<>&"]/g, '');
+  const hc = todas.map(x => `<button data-pv="${limpa(x.id)}" class="${x.id === c.programa ? 'ar' : x.id === c.preview ? 'pv' : ''}">${icone(x.fonte)}<span>${limpa(x.nome)}</span></button>`).join('');
+  if ($('#cenasLista').innerHTML !== hc) $('#cenasLista').innerHTML = hc;
+  $('#cenasN').textContent = todas.length ? '(' + todas.length + ')' : '';
 }
 
 async function atualizar() {
@@ -333,6 +361,33 @@ function camParar() { clearInterval(Cam.laco); Cam.laco = 0; Cam.x = Cam.y = Cam
   }
 })();
 
+// (1.0.1) 🖼 imagem do Preview e do Programa: ~2 por segundo, só com a tela do celular acesa e o botão ligado
+// (fica guardado neste celular; desligado poupa bateria e Wi-Fi). O Preview igual ao ar não é pedido de novo.
+const Img = { on: true, ocupado: false, urls: {} };
+try { Img.on = localStorage.getItem('cast.celular.img') !== '0'; } catch (_) {}
+function imgBotao() { $('#btImg').classList.toggle('on', Img.on); $('#btImg').title = Img.on ? 'Imagens ligadas (toque para desligar e poupar bateria)' : 'Imagens desligadas (toque para ver o Preview e o Programa)'; if (!Img.on) { $('#imgPg').hidden = $('#imgPv').hidden = true; } }
+async function imgUma(q, el) {
+  try {
+    const r = await fetch('/api/imagem?t=' + encodeURIComponent(token) + '&q=' + q, { cache: 'no-store' });
+    if (r.status !== 200) { el.hidden = true; return; }
+    const url = URL.createObjectURL(await r.blob());
+    el.onload = () => { if (Img.urls[q]) URL.revokeObjectURL(Img.urls[q]); Img.urls[q] = url; };
+    el.src = url; el.hidden = false;
+  } catch (_) {}
+}
+async function imgLaco() {
+  if (Img.on && token && !Img.ocupado && document.visibilityState === 'visible' && $('#par').hidden && !document.body.classList.contains('aba-treino')) {
+    Img.ocupado = true;
+    await imgUma('pg', $('#imgPg'));
+    const igual = !est || !est.preview || est.preview === est.programa;
+    if (igual) $('#imgPv').hidden = true; else await imgUma('pv', $('#imgPv'));
+    Img.ocupado = false;
+  }
+  setTimeout(imgLaco, 500);
+}
+$('#btImg').addEventListener('click', () => { vibrar(); Img.on = !Img.on; try { localStorage.setItem('cast.celular.img', Img.on ? '1' : '0'); } catch (_) {} imgBotao(); });
+imgBotao(); imgLaco();
+
 // (0.1.33) abas: a escolhida fica guardada neste celular
 function aba(qual, semGuardar) {
   document.body.classList.toggle('aba-treino', qual === 'treino');
@@ -340,11 +395,15 @@ function aba(qual, semGuardar) {
   if (!semGuardar) try { localStorage.setItem('cast.celular.aba', qual); } catch (_) {}
 }
 try { aba(localStorage.getItem('cast.celular.aba') || 'vivo', true); } catch (_) { aba('vivo', true); }
+// (1.0.1) a pasta das cenas fica aberta ou fechada como a pessoa deixou neste celular
+try { $('#cenasPasta').open = localStorage.getItem('cast.celular.pasta') === '1'; } catch (_) {}
+$('#cenasPasta').addEventListener('toggle', () => { try { localStorage.setItem('cast.celular.pasta', $('#cenasPasta').open ? '1' : '0'); } catch (_) {} });
 document.addEventListener('click', e => {
   const ab = e.target.closest('[data-aba]'); if (ab) { vibrar(); aba(ab.dataset.aba); }
   const b = e.target.closest('button[data-cmd]'); if (b && !b.disabled) cmd(b.dataset.cmd);
   const cn = e.target.closest('button[data-cena]'); if (cn) cmd('direto', { cena: cn.dataset.cena });
   const tg = e.target.closest('button[data-trn]'); if (tg) cmd('treino', { qual: tg.dataset.trn });
+  const pvb = e.target.closest('button[data-pv]'); if (pvb) { if (pvb.classList.contains('ar')) toast('Essa cena já está no ar'); else cmd('preview', { cena: pvb.dataset.pv }); }
   manterAcesa();
 });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { manterAcesa(); atualizar(); } });

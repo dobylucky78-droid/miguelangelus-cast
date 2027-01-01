@@ -3,6 +3,7 @@
 //  POST /api/parear        {codigo, nome} → {token}   (código de 4 números que aparece em Ajustes › MiguelAngelus e celulares)
 //  GET  /api/estado?t=     o que está no Programa e no Preview, o momento do roteiro, live e gravação
 //  POST /api/cmd?t=        {cmd}: proximo, anterior, transicao (só esses, por enquanto)
+//  GET  /api/imagem?t=&q=  (1.0.1) JPEG pequeno do Preview (q=pv) ou do Programa (q=pg)
 // Vem DESLIGADO. Só celulares pareados mandam comandos; os pareamentos ficam em celular.json (fora do backup e da nuvem).
 // 5 códigos errados: código novo e 1 minuto sem aceitar pareamento. Cada código serve para um celular só.
 using System;
@@ -24,7 +25,7 @@ namespace MiguelAngelusCast.Motor
     {
         public const int PortaPadrao = 8941;
         // os comandos que o celular pode mandar (o resto dos botões do Cast fica só no computador, por enquanto)
-        static readonly HashSet<string> permitidos = new HashSet<string> { "proximo", "anterior", "transicao", "estacao", "direto", "treino" };
+        static readonly HashSet<string> permitidos = new HashSet<string> { "proximo", "anterior", "transicao", "estacao", "direto", "treino", "preview" };
         static readonly string arquivo = Path.Combine(Program.PastaDados, "celular.json");
 
         public sealed class Aparelho { public string Token { get; set; } = ""; public string Nome { get; set; } = "Celular"; public long Desde { get; set; } public long Visto { get; set; } }
@@ -45,6 +46,7 @@ namespace MiguelAngelusCast.Motor
         // o mesmo jeito dos botões do Stream Deck: a tela roda o comando e devolve o texto ("!" = não fez)
         public static Func<string, Dictionary<string, string>, string> Executar;
         public static Func<object> Estado;
+        public static Func<bool, byte[]> Imagem;   // (1.0.1) true = Preview, false = Programa (JPEG; null = sem imagem)
 
         public static void Iniciar()
         {
@@ -199,6 +201,15 @@ namespace MiguelAngelusCast.Motor
                         return;
                     }
                     if (caminho == "/api/som" && metodo == "GET") { MandarSom(cli, s, ap.Nome); return; }
+                    // (1.0.1) imagem do Preview (q=pv) ou do Programa (q=pg): JPEG pequeno (~320 px), tirado dos monitores que a
+                    // tela do computador já recebe (nada é montado a mais). O celular pede ~2×/s enquanto as imagens estão ligadas.
+                    if (caminho == "/api/imagem" && metodo == "GET")
+                    {
+                        bool pv = q.Split('&').Contains("q=pv");
+                        byte[] jpg = null; try { jpg = Imagem?.Invoke(pv); } catch (Exception e) { Registro.Erro("celular: imagem", e); }
+                        if (jpg == null) { Responder(s, 204, "text/plain", Array.Empty<byte>()); return; }
+                        Responder(s, 200, "image/jpeg", jpg); return;
+                    }
                     // (0.1.33) 🕹 joystick virtual: câmeras com motor e o movimento contínuo (o celular repete a cada ~200 ms; parou de chegar = para)
                     if (caminho == "/api/cameras" && metodo == "GET")
                     {
@@ -230,7 +241,7 @@ namespace MiguelAngelusCast.Motor
                         try { using var d = JsonDocument.Parse(corpo); cmd = Str(d.RootElement, "cmd").Trim().ToLowerInvariant(); cena = Str(d.RootElement, "cena"); qual = Str(d.RootElement, "qual"); } catch { }
                         if (!permitidos.Contains(cmd)) { Json(s, 400, new { ok = false, msg = "comando não existe" }); return; }
                         var q2 = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["origem"] = "celular", ["aparelho"] = ap.Nome };
-                        if (cmd == "direto") { if (string.IsNullOrEmpty(cena)) { Json(s, 400, new { ok = false, msg = "qual cena?" }); return; } q2["cena"] = cena; }   // (0.1.33) tocar numa cena do treinamento
+                        if (cmd == "direto" || cmd == "preview") { if (string.IsNullOrEmpty(cena)) { Json(s, 400, new { ok = false, msg = "qual cena?" }); return; } q2["cena"] = cena; }   // (0.1.33) tocar numa cena do treinamento
                         if (cmd == "treino") q2["qual"] = qual;
                         var resp = await NaTela(() => Executar?.Invoke(cmd, q2) ?? "!Cast ainda abrindo") as string;
                         bool ok = resp != null && !resp.StartsWith("!");
@@ -376,7 +387,7 @@ namespace MiguelAngelusCast.Motor
         static void Json(Stream s, int cod, object o) => Responder(s, cod, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(JsonSerializer.Serialize(o)));
         static void Responder(Stream s, int cod, string tipo, byte[] b)
         {
-            var txt = cod == 200 ? "OK" : cod == 400 ? "Bad Request" : cod == 401 ? "Unauthorized" : cod == 403 ? "Forbidden" : cod == 404 ? "Not Found" : cod == 429 ? "Too Many Requests" : "Error";
+            var txt = cod == 200 ? "OK" : cod == 204 ? "No Content" : cod == 400 ? "Bad Request" : cod == 401 ? "Unauthorized" : cod == 403 ? "Forbidden" : cod == 404 ? "Not Found" : cod == 429 ? "Too Many Requests" : "Error";
             var h = $"HTTP/1.1 {cod} {txt}\r\nContent-Type: {tipo}\r\nContent-Length: {b.Length}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
             s.Write(Encoding.ASCII.GetBytes(h)); s.Write(b); s.Flush();
         }

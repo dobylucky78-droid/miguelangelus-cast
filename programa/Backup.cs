@@ -13,7 +13,7 @@ namespace MiguelAngelusCast
 {
     static class Backup
     {
-        static readonly string[] ajustes = { "mesa.json", "saida.json", "som.json", "cameras.json", "roteiros.json", "capa.json", "rastreio.json", "joystick.json" };
+        static readonly string[] ajustes = { "mesa.json", "saida.json", "som.json", "cameras.json", "roteiros.json", "capa.json", "rastreio.json", "joystick.json", "musicos.json" };
 
         public static int Exportar(string destino)
         {

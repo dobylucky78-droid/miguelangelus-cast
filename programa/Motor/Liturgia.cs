@@ -86,6 +86,15 @@ namespace MiguelAngelusCast.Motor
                 if (dom) return (Ord(n, false) + " Domingo do Advento", n == 3 ? "rosa" : "roxo");
                 return (dias[(int)d.DayOfWeek] + " da " + Ord(n, true) + " Semana do Advento", "roxo");
             }
+            // (1.0.1) Oitava do Natal: 26–28/12 são festas (Estêvão, João, Inocentes); 29–31/12, "Nº Dia na Oitava do Natal"
+            // (o domingo da Oitava é a Sagrada Família, já tratada acima)
+            if (d.Month == 12 && d.Day >= 26)
+            {
+                if (d.Day == 26) return ("Santo Estêvão, Primeiro Mártir", "vermelho");
+                if (d.Day == 27) return ("São João, Apóstolo e Evangelista", "branco");
+                if (d.Day == 28) return ("Santos Inocentes, Mártires", "vermelho");
+                return ((d.Day - 24) + "º Dia na Oitava do Natal", "branco");
+            }
             if (d >= new DateTime(a, 12, 25) || d <= Batismo(a)) return (dom ? "Domingo do Tempo do Natal" : dias[(int)d.DayOfWeek] + " do Tempo do Natal", "branco");
             if (d > cinzas && d < pas)
             {

@@ -98,6 +98,19 @@
         <div class="mon">
           <div class="rot"><span style="color:var(--ac)">Preview</span><span id="nomePv"></span></div>
           <div class="cm-palco"><canvas id="cvPv" width="640" height="360" class="tela pv"></canvas><div id="cmCaixas" class="cm-caixas" hidden></div></div>
+          <!-- (1.0.1) câmera ao lado da imagem (27/12: o zoom e as setas ficavam só em Ajustes › Câmeras, operando às cegas) -->
+          <div id="cvBarra" class="cv-barra" hidden>
+            <button id="cvAbrir" class="peq" title="Mostrar ou esconder o controle da câmera aqui, embaixo do Preview">🎥 Câmera</button>
+            <span id="cvCorpo" class="cv-corpo" hidden>
+              <select id="cvCam" title="Qual câmera mexer. Automática: a câmera da cena que está no Preview (mexa antes de cortar)."></select>
+              <span class="cv-pad" title="Segure para mover; solte para parar">
+                <button data-cvmov="-1,0" aria-label="Para a esquerda">◀</button><button data-cvmov="0,-1" aria-label="Para cima">▲</button><button data-cvmov="0,1" aria-label="Para baixo">▼</button><button data-cvmov="1,0" aria-label="Para a direita">▶</button><button data-cvmov="home" title="Posição inicial da câmera">⌂</button>
+              </span>
+              <span class="cv-pad"><button data-cvzoom="1" title="Aproximar (segure)">＋</button><button data-cvzoom="-1" title="Afastar (segure)">−</button></span>
+              <label class="dica cv-vel" title="Velocidade">🐢<input type="range" id="cvVel" min="0.1" max="1" step="0.1" value="0.4">🐇</label>
+              <span id="cvAviso" class="cv-aviso"></span>
+            </span>
+          </div>
         </div>
         <div class="meio">
           <button id="btnTransicao" class="prim grande" title="Espaço ou Enter">TRANSIÇÃO</button>
@@ -113,6 +126,11 @@
             <div class="dica">🎯 Câmera seguindo:</div>
             <div id="seguirRapidoLista" class="seg-lista"></div>
             <div id="seguirRapidoMsg" class="dica" style="color:var(--ac)"></div>
+          </div>
+          <!-- (1.0.1) 🎶 músicos no canto: situação e ⏸ -->
+          <div id="muVivo" class="mu-vivo" hidden>
+            <div class="dica" id="muVivoTxt"></div>
+            <button id="muVivoPausa" class="peq" title="Pausar o automático dos músicos nesta celebração (ele não troca mais a cena até você retomar)">⏸ Pausar</button>
           </div>
         </div>
         <div class="mon">
@@ -495,6 +513,26 @@
             <p class="dica">Quando o item no telão chega perto do fim, o Cast põe a cena do próximo momento no <b>Preview</b> e já leva a câmera <b>livre</b> para a posição. Quem aperta <b>Transição</b> é você. Precisa do MiguelAngelus 1.8.5 ou mais novo com o Controle pelo celular ligado.</p>
             <div id="roSeguirTxt" class="dica" style="color:var(--ac)"></div>
             <details id="roMapaBox" hidden><summary class="dica" style="cursor:pointer">Como os itens do MiguelAngelus caem nos momentos</summary><div id="roMapa" class="ro-mapa"></div></details>
+          </div>
+          <!-- (1.0.1) 🎶 músicos no canto (pedido da Missa de 27/12/2026) -->
+          <div class="pn" id="muBox">
+            <div class="rot">🎶 Músicos no canto</div>
+            <p class="dica" style="margin:0 0 8px">Em todo canto o Cast vai sozinho para a cena dos <b>Músicos</b> e, quando volta a fala, volta para a cena que estava no ar. Com a mesa conectada, sabe pelos canais dos cantores e da fala; sem a mesa, pelas pausas do som da live. Seguindo o MiguelAngelus, só nos itens de canto. Nunca sai da capa, e se você trocar a cena à mão ele espera a próxima fala.</p>
+            <div class="linha" style="gap:8px">
+              <label class="c2">Modo<select id="muModo">
+                <option value="desligado">Desligado</option>
+                <option value="simular">Só mostrar o que faria (não troca)</option>
+                <option value="automatico">Automático (troca a cena)</option>
+              </select></label>
+              <label class="c2" style="flex:1 1 180px">Cena dos Músicos<select id="muCena"></select></label>
+            </div>
+            <div class="linha" style="gap:8px;margin-top:6px">
+              <label class="c2">Canto por<select id="muEspera"><option value="2">2 s</option><option value="3">3 s</option><option value="4">4 s</option><option value="6">6 s</option><option value="8">8 s</option></select></label>
+              <label class="c2">Fala por<select id="muVoltar"><option value="3">3 s</option><option value="4">4 s</option><option value="5">5 s</option><option value="7">7 s</option><option value="10">10 s</option></select></label>
+              <label class="ck2" style="align-self:end"><input type="checkbox" id="muRoteiro"> só nos cantos do telão</label>
+            </div>
+            <p id="muSit" class="dica" style="color:var(--ac);margin:8px 0 0"></p>
+            <p id="muUltima" class="dica" style="margin:2px 0 0"></p>
           </div>
           <button id="roIniciar" class="vivo" style="padding:14px">Iniciar celebração com este perfil</button>
           <!-- (0.1.47) volta o roteiro ao começo sem momento no ar (para escolher a próxima celebração no Início) -->
@@ -1320,6 +1358,8 @@
   <script src="celular.js"></script>
   <script src="somcena.js"></script>
   <script src="camcena.js"></script>
+<script src="camvivo.js"></script>
+<script src="musicos.js"></script>
   <script src="cortes.js"></script>
   <script src="treino.js"></script>
   <script src="podcast.js"></script>

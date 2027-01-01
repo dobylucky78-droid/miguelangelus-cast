@@ -68,6 +68,7 @@ namespace MiguelAngelusCast.Motor
         public bool UsarMarca2 { get; set; } = true;
         public DateTime Quando { get; set; } = ProximoDomingo();   // próxima celebração
         public string Celebracao { get; set; } = "";          // "" = automática
+        public string CelebracaoMiguel { get; set; } = "";    // (1.0.1) a do roteiro do MiguelAngelus (posta pela agenda; "" = calendário do Cast)
         // (0.1.32) MAT-0054: tipo de transmissão. "evento" (Auto de Natal, show, palestra…): sem nome nem cor do calendário,
         // "Apresentação" no lugar de "Celebrante", a agenda do MiguelAngelus não mexe na data. Tema = desenho do fundo Tema ("" = pela data)
         public string Tipo { get; set; } = "missa";           // missa | evento | treinamento | podcast (0.1.36)
@@ -180,7 +181,9 @@ namespace MiguelAngelusCast.Motor
         public static string RotuloPessoa(CapaCfg c) => Treino(c) ? "Com" : Evento(c) ? "Apresentação" : "Celebrante";
         /// <summary>A cor litúrgica usada (com "cor da paróquia" no fundo, continua a do calendário, para o Início e as cenas).</summary>
         public static string CorUsada(CapaCfg c) => Paletas.ContainsKey(c.Cor ?? "") ? c.Cor : CorAuto(c);
-        public static string CelebracaoUsada(CapaCfg c) => !string.IsNullOrWhiteSpace(c.Celebracao) ? c.Celebracao.Trim() : Evento(c) ? "" : Liturgia.Info(c.Quando).nome;
+        public static string CelebracaoUsada(CapaCfg c) => !string.IsNullOrWhiteSpace(c.Celebracao) ? c.Celebracao.Trim() : Evento(c) ? "" : CelebracaoAuto(c);
+        // (1.0.1) automática: a do roteiro do MiguelAngelus (seguindo a agenda dele) ou, sem ela, o calendário do Cast
+        public static string CelebracaoAuto(CapaCfg c) => c.SeguirMiguel && !string.IsNullOrWhiteSpace(c.CelebracaoMiguel) ? c.CelebracaoMiguel.Trim() : Liturgia.Info(c.Quando).nome;
         public static string TemaUsado(CapaCfg c) => Evento(c) && Array.IndexOf(Temas.Lista, c.Tema ?? "") >= 0 ? c.Tema : Temas.DoDia(c.Quando);
         public static string TituloPadrao(CapaCfg c) => Treino(c) ? "Treinamento" : Pod(c) ? "Podcast" : Evento(c) ? "Transmissão especial" : "Santa Missa";
         public static string ParoquiaUsada(CapaCfg c) => !string.IsNullOrWhiteSpace(c.Paroquia) ? c.Paroquia.Trim() : (Miguel.Paroquia ?? "").Trim();
