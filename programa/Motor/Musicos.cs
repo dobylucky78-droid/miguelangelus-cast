@@ -27,6 +27,13 @@ namespace MiguelAngelusCast.Motor
         public double Espera { get; set; } = 4;             // s de canto antes de ir aos Músicos
         public double Voltar { get; set; } = 5;             // s de fala antes de voltar
         public bool PeloRoteiro { get; set; } = true;       // com o MiguelAngelus: só nos itens de canto
+        // (1.0.2) 2º ângulo: nos momentos em que o povo fica em pé (e tapa a cantora na câmera de sempre), outra cena.
+        // Só vale seguindo o MiguelAngelus (é ele que diz o momento do canto: "Entrada", "Santo"…).
+        public string Cena2 { get; set; } = "";             // "" = sem 2º ângulo
+        public List<string> Momentos2 { get; set; } = new List<string>(MomentosEmPe);
+        public static readonly string[] MomentosEmPe = { "Entrada", "Glória", "Aclamação ao Evangelho", "Santo", "Cordeiro", "Final" };
+        public static readonly string[] MomentosTodos = { "Entrada", "Ato Penitencial", "Aspersão", "Glória", "Salmo", "Sequência", "Aclamação ao Evangelho",
+            "Ofertório", "Santo", "Cordeiro", "Comunhão", "Ação de Graças", "Final", "Animação", "Mariano", "Ladainha", "Adoração" };
     }
 
     public sealed class Musicos
@@ -48,6 +55,7 @@ namespace MiguelAngelusCast.Motor
         public string Situacao { get; private set; } = "";
         public string UltimaAcao { get; private set; } = "";
         public bool Pausado { get; private set; }                // ⏸ no Ao vivo (só nesta sessão)
+        public string Angulo { get; private set; } = "";         // (1.0.2) "2º ângulo" quando o momento pede
         string brutoAntes = ""; DateTime brutoDesde = DateTime.MinValue;
         bool nosso; string voltarPara = "", mandei = ""; DateTime mandeiEm = DateTime.MinValue;
         bool esperaFala;                                          // troca à mão: espera a próxima fala para voltar a agir
@@ -64,6 +72,7 @@ namespace MiguelAngelusCast.Motor
         {
             Cfg.Modo = Cfg.Modo is "simular" or "automatico" ? Cfg.Modo : "desligado";
             Cfg.Espera = Math.Clamp(Cfg.Espera, 1, 30); Cfg.Voltar = Math.Clamp(Cfg.Voltar, 1, 30);
+            Cfg.Cena2 ??= ""; Cfg.Momentos2 ??= new List<string>();
             try { File.WriteAllText(arquivo, JsonSerializer.Serialize(Cfg, new JsonSerializerOptions { WriteIndented = true })); }
             catch (Exception e) { Registro.Erro("gravar musicos.json", e); }
             AjustarOuvinte(); Zerar();
@@ -125,12 +134,19 @@ namespace MiguelAngelusCast.Motor
         /// <param name="programa">a cena no ar agora</param>
         /// <param name="fonteDe">fonte de uma cena (null = cena não existe)</param>
         /// <param name="itemTelao">tipo do item no telão do MiguelAngelus (null = não está seguindo)</param>
-        public string Tique(DateTime agora, string programa, Func<string, string> fonteDe, string itemTelao)
+        /// <param name="momento">(1.0.2) momento do canto no telão ("Entrada", "Santo"…; null = não sabe)</param>
+        public string Tique(DateTime agora, string programa, Func<string, string> fonteDe, string itemTelao, string momento = null)
         {
             AjustarOuvinte();
             if (Cfg.Modo == "desligado") { Situacao = ""; return null; }
-            var cenaMus = Cfg.Cena;
-            if (string.IsNullOrEmpty(cenaMus) || fonteDe(cenaMus) == null) { Situacao = "escolha a cena dos Músicos"; return null; }
+            if (string.IsNullOrEmpty(Cfg.Cena) || fonteDe(Cfg.Cena) == null) { Situacao = "escolha a cena dos Músicos"; return null; }
+            // (1.0.2) 2º ângulo nos momentos em que o povo fica em pé
+            bool doisAng = !string.IsNullOrEmpty(Cfg.Cena2) && fonteDe(Cfg.Cena2) != null;
+            bool emPe = doisAng && itemTelao == "canto" && !string.IsNullOrEmpty(momento) &&
+                (Cfg.Momentos2 ?? new List<string>()).Any(x => string.Equals(x.Trim(), momento.Trim(), StringComparison.OrdinalIgnoreCase));
+            var cenaMus = emPe ? Cfg.Cena2 : Cfg.Cena;
+            Angulo = emPe ? "2º ângulo" : "";
+            bool ehMus(string id) => !string.IsNullOrEmpty(id) && (id == Cfg.Cena || (doisAng && id == Cfg.Cena2));
 
             // canto × fala
             var pm = PelaMesa(agora);
@@ -145,8 +161,9 @@ namespace MiguelAngelusCast.Motor
             // alguém trocou a cena à mão (ou o roteiro): respeita e espera a próxima fala
             bool acabeiDeMandar = (agora - mandeiEm).TotalSeconds < 3;
             bool simular = Cfg.Modo == "simular";
-            bool noMus = simular ? nosso : programa == cenaMus;   // no "só mostrar" a cena não muda de verdade
-            if (!simular && nosso && programa != cenaMus && !acabeiDeMandar)
+            bool noMus = simular ? nosso : ehMus(programa);   // no "só mostrar" a cena não muda de verdade
+            var atualMus = simular ? (nosso ? mandei : "") : programa;   // qual das cenas dos Músicos está (ou estaria) no ar
+            if (!simular && nosso && programa != mandei && !acabeiDeMandar)
             {
                 nosso = false; esperaFala = true;
                 Acao("troca à mão: o automático espera a próxima fala para voltar a agir");
@@ -158,7 +175,13 @@ namespace MiguelAngelusCast.Motor
             if (!nosso && Estado == "canto" && telaoOk && !esperaFala && !noMus && !fontePg.StartsWith("capa:") && !string.IsNullOrEmpty(programa))
             {
                 voltarPara = programa; ir = cenaMus;
-                Acao("canto: vai para a cena dos Músicos");
+                Acao("canto: vai para a cena dos Músicos" + (emPe ? $" (2º ângulo: {momento}, povo em pé)" : ""));
+            }
+            else if (nosso && noMus && Estado == "canto" && telaoOk && atualMus != cenaMus)
+            {
+                // (1.0.2) continua o canto, mas o momento mudou (ex.: do Ofertório para o Santo): troca de ângulo
+                ir = cenaMus;
+                Acao(emPe ? $"{momento}: povo em pé, vai para o 2º ângulo dos Músicos" : "o povo sentou: volta para a cena dos Músicos de sempre");
             }
             else if (nosso && noMus && (Estado == "fala" || !telaoOk))
             {
@@ -166,7 +189,7 @@ namespace MiguelAngelusCast.Motor
                 Acao(Estado == "fala" ? "fala: volta para a cena de antes" : "o telão saiu do canto: volta para a cena de antes");
                 if (ir == null) nosso = false;
             }
-            if (ir != null && simular) { nosso = ir == cenaMus; UltimaAcao = "(faria) " + UltimaAcao; ir = null; }
+            if (ir != null && simular) { nosso = ir == cenaMus; mandei = nosso ? ir : ""; UltimaAcao = "(faria) " + UltimaAcao; ir = null; }
             else if (ir != null) { nosso = ir == cenaMus; mandei = ir; mandeiEm = agora; }
             Situacao = Texto("", telaoOk);
             return ir;
@@ -176,7 +199,7 @@ namespace MiguelAngelusCast.Motor
         {
             var est = Bruto switch { "canto" => "🎶 canto", "fala" => "🗣 fala", "silencio" => "silêncio", _ => "…" };
             var de = Fonte == "mesa" ? "pela mesa" : double.IsNaN(Pausas) ? "pelo som" : $"pelo som, {Pausas:P0} de pausas";
-            return string.Join(" · ", new[] { pre, $"{est} ({de})", telaoOk ? "" : "telão fora do canto", esperaFala ? "esperando a próxima fala (troca à mão)" : "", nosso ? "nos Músicos" : "" }.Where(x => x != ""));
+            return string.Join(" · ", new[] { pre, $"{est} ({de})", telaoOk ? "" : "telão fora do canto", esperaFala ? "esperando a próxima fala (troca à mão)" : "", nosso ? (mandei == Cfg.Cena2 && !string.IsNullOrEmpty(Cfg.Cena2) ? "nos Músicos (2º ângulo)" : "nos Músicos") : "" }.Where(x => x != ""));
         }
         void Acao(string t) { UltimaAcao = $"{DateTime.Now:HH:mm:ss} {t}"; Registro.Info("🎶 músicos no canto (" + Cfg.Modo + "): " + t); }
     }

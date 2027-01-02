@@ -1282,10 +1282,10 @@ namespace MiguelAngelusCast
             if (musicos == null) return;
             try
             {
-                string item = null;
-                if (Miguel.Seguir && Miguel.AoVivo is AoVivoMiguel a && a.VivoIdx >= 0 && a.VivoIdx < a.Itens.Count) item = a.Itens[a.VivoIdx].tipo;
+                string item = null, momento = null;
+                if (Miguel.Seguir && Miguel.AoVivo is AoVivoMiguel a && a.VivoIdx >= 0 && a.VivoIdx < a.Itens.Count) { item = a.Itens[a.VivoIdx].tipo; momento = a.Itens[a.VivoIdx].rot; }
                 var ret = mesa.Retrato;
-                var ir = musicos.Tique(DateTime.Now, mesa.ParaAtual ?? mesa.ProgramaAtual, id => ret.TryGetValue(id ?? "", out var r) ? (r.fonte ?? "") : null, item);
+                var ir = musicos.Tique(DateTime.Now, mesa.ParaAtual ?? mesa.ProgramaAtual, id => ret.TryGetValue(id ?? "", out var r) ? (r.fonte ?? "") : null, item, momento);
                 if (ir != null) mesa.Direto(ir);
                 var txt = musicos.Situacao + "|" + musicos.UltimaAcao + "|" + musicos.Pausado;
                 if (txt != musicosAntes) { musicosAntes = txt; EnviarMusicos(); }
@@ -1299,6 +1299,7 @@ namespace MiguelAngelusCast
             Enviar(new
             {
                 tipo = "musicos", modo = c.Modo, cena = c.Cena, espera = c.Espera, voltar = c.Voltar, peloRoteiro = c.PeloRoteiro,
+                cena2 = c.Cena2, momentos2 = c.Momentos2, momentosTodos = MusicosCfg.MomentosTodos,
                 situacao = musicos.Situacao, ultima = musicos.UltimaAcao, pausado = musicos.Pausado
             });
         }
@@ -1436,7 +1437,10 @@ namespace MiguelAngelusCast
                         if (m.TryGetProperty("espera", out var es) && es.ValueKind == JsonValueKind.Number) c.Espera = es.GetDouble();
                         if (m.TryGetProperty("voltar", out var vo) && vo.ValueKind == JsonValueKind.Number) c.Voltar = vo.GetDouble();
                         if (m.TryGetProperty("peloRoteiro", out var pr)) c.PeloRoteiro = pr.ValueKind == JsonValueKind.True;
-                        musicos.Salvar(); Registro.Info($"🎶 músicos no canto: modo {c.Modo}, cena {c.Cena}, espera {c.Espera} s, voltar {c.Voltar} s, roteiro {c.PeloRoteiro}");
+                        if (Txt("cena2") is string c2) c.Cena2 = c2;
+                        if (m.TryGetProperty("momentos2", out var m2) && m2.ValueKind == JsonValueKind.Array)
+                            c.Momentos2 = m2.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()).ToList();
+                        musicos.Salvar(); Registro.Info($"🎶 músicos no canto: modo {c.Modo}, cena {c.Cena}, 2º ângulo {(c.Cena2 == "" ? "não" : c.Cena2 + " em " + string.Join("/", c.Momentos2))}, espera {c.Espera} s, voltar {c.Voltar} s, roteiro {c.PeloRoteiro}");
                         EnviarMusicos();
                     }
                     break;
